@@ -699,7 +699,7 @@ impl From<AccessFlags> for vk::AccessFlags2 {
             flags |= vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE;
         }
         if value.contains(AccessFlags::INDIRECT_READ) {
-            flags |= vk::AccessFlags2::INDEX_READ;
+            flags |= vk::AccessFlags2::INDIRECT_COMMAND_READ;
         }
         if value.contains(AccessFlags::HOST_READ) {
             flags |= vk::AccessFlags2::HOST_READ;
