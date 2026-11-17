@@ -23,7 +23,7 @@ arrayvec = "0.7.8"
 mint = "0.5.9"
 glam = "0.34.0"
 ash = { git = "https://github.com/ash-rs/ash", rev = "a9a1fb17e98a0cde146caada86200d809306200d" }
-slang-auto = { git = "https://github.com/w6rsty/slang-auto", rev = "e69f8ec3be215129d6524fe7f14c1a7deb29d3a5" }
+slang-auto = { git = "https://github.com/w6rsty/slang-auto", rev = "fa103f4ab14c94b8a3ca272bd298f7713ac0b044" }
 
 worse_render = { path = "worse_render" }
 worse_core = { path = "worse_core" }
