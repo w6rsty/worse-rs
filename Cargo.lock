@@ -644,7 +644,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "slang-auto"
 version = "0.1.0"
-source = "git+https://github.com/w6rsty/slang-auto?rev=e69f8ec3be215129d6524fe7f14c1a7deb29d3a5#e69f8ec3be215129d6524fe7f14c1a7deb29d3a5"
+source = "git+https://github.com/w6rsty/slang-auto?rev=fa103f4ab14c94b8a3ca272bd298f7713ac0b044#fa103f4ab14c94b8a3ca272bd298f7713ac0b044"
 dependencies = [
  "slang-auto-sys",
  "smallvec",
@@ -653,12 +653,29 @@ dependencies = [
 [[package]]
 name = "slang-auto-sys"
 version = "0.1.0"
-source = "git+https://github.com/w6rsty/slang-auto?rev=e69f8ec3be215129d6524fe7f14c1a7deb29d3a5#e69f8ec3be215129d6524fe7f14c1a7deb29d3a5"
+source = "git+https://github.com/w6rsty/slang-auto?rev=fa103f4ab14c94b8a3ca272bd298f7713ac0b044#fa103f4ab14c94b8a3ca272bd298f7713ac0b044"
 dependencies = [
  "bindgen",
  "cc",
  "clang",
  "clang-sys",
+]
+
+[[package]]
+name = "slang-inline"
+version = "0.1.0"
+source = "git+https://github.com/w6rsty/slang-inline?rev=e5b437ca04baeb927a2d1546c33240f8c17ef590#e5b437ca04baeb927a2d1546c33240f8c17ef590"
+dependencies = [
+ "slang-inline-macros",
+]
+
+[[package]]
+name = "slang-inline-macros"
+version = "0.1.0"
+source = "git+https://github.com/w6rsty/slang-inline?rev=e5b437ca04baeb927a2d1546c33240f8c17ef590#e5b437ca04baeb927a2d1546c33240f8c17ef590"
+dependencies = [
+ "quote",
+ "syn 3.0.3",
 ]
 
 [[package]]
@@ -983,6 +1000,7 @@ dependencies = [
  "glam",
  "mint",
  "rand",
+ "slang-inline",
  "worse_core",
  "worse_rhi",
  "worse_shader_compiler",
@@ -1005,10 +1023,10 @@ dependencies = [
 name = "worse_render"
 version = "0.1.0"
 dependencies = [
- "arrayvec",
- "bitflags 2.13.1",
- "thiserror",
- "tracing",
+ "mint",
+ "slang-inline",
+ "worse_core",
+ "worse_rhi",
 ]
 
 [[package]]

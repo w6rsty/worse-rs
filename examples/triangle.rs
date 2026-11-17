@@ -1,15 +1,67 @@
 use arrayvec::ArrayVec;
-use std::{fs, io, path::Path, sync::Arc};
+use slang_inline::{SlangSource, slang_inline};
+use std::sync::Arc;
 use worse_core::{
     log::{self, LogConfig, error},
     window::{Event, Window, WindowDesc},
 };
 use worse_rhi::core as rhi;
+use worse_shader_compiler as compile;
 
 const WIDTH: u32 = 720;
 const HEIGHT: u32 = 480;
 const SPWAPCHAIN_IMAGE_COUNT: u32 = 2;
 const FRAMES_IN_FLIGHT: u32 = 2;
+
+const SHADER_SOURCE: SlangSource = slang_inline! {
+    static const float2 positions[3] = {
+        float2(0.0f, -0.5f),
+        float2(0.5f, 0.5f),
+        float2(-0.5f, 0.5f),
+    };
+
+    static const float3 colors[3] = {
+        float3(1.0f, 0.0f, 0.0f),
+        float3(0.0f, 1.0f, 0.0f),
+        float3(0.0f, 0.0f, 1.0f),
+    };
+
+    static const float3 barycentrics[3] = {
+        float3(1.0f, 0.0f, 0.0f),
+        float3(0.0f, 1.0f, 0.0f),
+        float3(0.0f, 0.0f, 1.0f),
+    };
+
+    struct VertexOutput {
+        float4 position : SV_Position;
+        float3 color : COLOR0;
+        float3 barycentric : TEXCOORD0;
+    };
+
+    [shader("vertex")]
+    VertexOutput vertex_main(uint vertex_index: SV_VertexID) {
+        VertexOutput output;
+        output.position    = float4(positions[vertex_index], 0.0f, 1.0f);
+        output.color       = colors[vertex_index];
+        output.barycentric = barycentrics[vertex_index];
+
+        return output;
+    }
+
+    static float line_width  = 5.0f;
+    static float4 line_color = float4(1.0f, 1.0f, 0.0f, 1.0f);
+
+    [shader("fragment")]
+    float4 fragment_main(VertexOutput input) : SV_Target0 {
+        float3 d          = fwidth(input.barycentric);
+        float3 a3         = smoothstep(float3(0.0f), d * line_width, input.barycentric);
+        float edge_factor = min(min(a3.x, a3.y), a3.z);
+
+        float3 final_color = lerp(line_color.rgb, input.color, edge_factor);
+        float final_alpha = lerp(line_color.a, 1.0f, edge_factor);
+        return float4(final_color, final_alpha);
+    }
+};
 
 fn main() {
     let mut log_cfg = LogConfig::engine_preset();
@@ -26,14 +78,42 @@ fn main() {
     let device = rhi::Device::new(&instance, rhi::DeviceCreateOptions::default()).expect("failed to create device");
 
     let pipeline = {
-        let vs = load_spirv(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/assets/triangle_vs.spv")).unwrap();
-        let fs = load_spirv(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/assets/triangle_fs.spv")).unwrap();
+        let mut compile_service = compile::CompileService::new().unwrap();
+        let shader_source_token = compile_service
+            .sources()
+            .enqueue_memory("triangle", "triangle", SHADER_SOURCE.as_str())
+            .unwrap();
+        let mut output = compile::MemoryOutput::default();
+        let report = compile_service
+            .compile_batch(
+                &compile::BatchConfig::default(),
+                &[
+                    compile::CompileDesc::new(
+                        shader_source_token,
+                        compile::EntryPointRef::new("vertex_main", compile::Stage::Vertex),
+                    ),
+                    compile::CompileDesc::new(
+                        shader_source_token,
+                        compile::EntryPointRef::new("fragment_main", compile::Stage::Fragment),
+                    ),
+                ],
+                &mut output,
+            )
+            .unwrap();
+        for job in report.jobs {
+            for diagnostic in job.diagnostics {
+                error!("{diagnostic}");
+            }
+            job.result.unwrap();
+        }
+        compile_service.sources().release(shader_source_token).unwrap();
+
         device
             .create_raster_pipeline(rhi::RasterPipelineDesc {
                 primitive: rhi::PrimitiveStages::Vertex {
-                    vertex: rhi::ShaderStage::new(&vs, "vertex_main"),
+                    vertex: rhi::ShaderStage::new(&output.artifacts[0].1.words().unwrap(), "vertex_main"),
                 },
-                fragment: rhi::ShaderStage::new(&fs, "fragment_main"),
+                fragment: rhi::ShaderStage::new(&output.artifacts[1].1.words().unwrap(), "fragment_main"),
                 rasterizer: rhi::RasterizerState::default(),
                 color_targets: &[rhi::ColorTargetDesc::default_with_format(rhi::PixelFormat::RGBA8Srgb)],
                 depth_format: rhi::PixelFormat::D32Float,
@@ -135,18 +215,4 @@ fn main() {
     device.wait_idle_blocking();
     swapchain.destroy();
     device.destroy_pipeline(pipeline);
-}
-
-fn load_spirv(path: impl AsRef<Path>) -> io::Result<Vec<u32>> {
-    let bytes = fs::read(path)?;
-    if bytes.len() % 4 != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "SPIR-V size is not aligned to 4 bytes",
-        ));
-    }
-    Ok(bytes
-        .chunks_exact(4)
-        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        .collect())
 }
