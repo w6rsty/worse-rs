@@ -107,20 +107,20 @@ pub(crate) fn parse_uuid(uuid: &[u8; 16]) -> String {
     )
 }
 
-pub(crate) fn create_object_debug_name<T: vk::Handle + std::fmt::Debug + Copy>(
+pub(crate) fn create_object_debug_label<T: vk::Handle + std::fmt::Debug + Copy>(
     device: &DeviceShared,
     object: T,
-    name: impl AsRef<str>,
+    label: impl AsRef<str>,
 ) {
     let extension = &device.extensions.debug_utils;
-    let name_cstr = CString::new(name.as_ref()).unwrap_or_default();
+    let label_cstr = CString::new(label.as_ref()).unwrap_or_default();
 
     let object_name_info = vk::DebugUtilsObjectNameInfoEXT::default()
         .object_handle(object)
-        .object_name(&name_cstr);
+        .object_name(&label_cstr);
 
     if let Err(err) = unsafe { extension.set_debug_utils_object_name(&object_name_info) } {
-        error!("failed to set debug name for object {object:?}: {err}");
+        error!("failed to set debug label for object {object:?}: {err}");
     }
 }
 

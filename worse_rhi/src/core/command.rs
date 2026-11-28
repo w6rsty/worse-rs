@@ -10,7 +10,7 @@ use crate::core::{
     resource::BufferSlice,
     sync::{self, SyncPoint},
     types::*,
-    utils::{VulkanCheck, create_object_debug_name, string_to_cstring_lossy},
+    utils::{VulkanCheck, create_object_debug_label, string_to_cstring_lossy},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +63,7 @@ struct CmdFrameInner<'q> {
 }
 
 impl<'q> CmdFrame<'q, state::Initial> {
-    pub fn new(queue: &'q CmdQueue, name: impl AsRef<str>) -> CmdFrame<'q, state::Pending> {
+    pub fn new(queue: &'q CmdQueue, label: impl AsRef<str>) -> CmdFrame<'q, state::Pending> {
         let device = &queue.device;
 
         let pool_info = vk::CommandPoolCreateInfo::default()
@@ -71,11 +71,11 @@ impl<'q> CmdFrame<'q, state::Initial> {
             .flags(vk::CommandPoolCreateFlags::TRANSIENT);
         let pool = unsafe { device.handle.create_command_pool(&pool_info, None) }.check(&device);
         debug!(
-            "create command pool {pool:?}[{}] queue family {}",
-            name.as_ref(),
+            "created command pool {pool:?}[{}] queue family {}",
+            label.as_ref(),
             queue.family
         );
-        create_object_debug_name(&device, pool, name.as_ref());
+        create_object_debug_label(&device, pool, label.as_ref());
 
         CmdFrame {
             inner: CmdFrameInner {
@@ -283,12 +283,12 @@ pub(crate) struct CmdEncoderInner<'e> {
 }
 
 impl CmdEncoder<'_, state::Active> {
-    pub fn begin_label(&self, name: impl AsRef<str>, color: LabelColor) {
+    pub fn begin_label(&self, label: impl AsRef<str>, color: LabelColor) {
         let buffer = self.inner.buffer;
         let extension = &self.inner.queue.device.extensions.debug_utils;
-        let name_cstring = string_to_cstring_lossy(name.as_ref());
+        let label_cstring = string_to_cstring_lossy(label.as_ref());
         let label = vk::DebugUtilsLabelEXT::default()
-            .label_name(&name_cstring)
+            .label_name(&label_cstring)
             .color(color.value);
         unsafe { extension.cmd_begin_debug_utils_label(buffer, &label) };
     }
@@ -569,8 +569,8 @@ pub struct LabelScope<'e> {
 }
 
 impl<'e> LabelScope<'e> {
-    pub fn new(encoder: &'e CmdEncoder<'e, state::Active>, name: impl AsRef<str>, color: LabelColor) -> Self {
-        encoder.begin_label(name, color);
+    pub fn new(encoder: &'e CmdEncoder<'e, state::Active>, label: impl AsRef<str>, color: LabelColor) -> Self {
+        encoder.begin_label(label, color);
         Self { encoder }
     }
 }

@@ -11,7 +11,7 @@ use crate::core::{
     device::Device,
     resource::TargetView,
     types::*,
-    utils::{create_object_debug_name, string_to_cstring_lossy},
+    utils::{create_object_debug_label, string_to_cstring_lossy},
 };
 
 pub const MAX_ENTRY_NAME_LENGTH: usize = 64;
@@ -196,7 +196,7 @@ fn root_mappings() -> [vk::DescriptorSetAndBindingMappingEXT<'static>; MAX_ROOTS
 }
 
 impl Device {
-    pub fn create_compute_pipeline(&self, compute: ShaderStage) -> Result<Pipeline, Error> {
+    pub fn create_compute_pipeline(&self, compute: ShaderStage, label: impl AsRef<str>) -> Result<Pipeline, Error> {
         let root_mappings = root_mappings();
 
         let mut module_info = vk::ShaderModuleCreateInfo::default().code(compute.code);
@@ -230,15 +230,15 @@ impl Device {
                 return Err(Error::Vulkan(err));
             }
         };
-        debug!("create pipeline {pipeline:?}");
-        create_object_debug_name(&self.shared, pipeline, "compute-pipeline");
+        debug!("created compute pipeline {pipeline:?}[{}]", label.as_ref());
+        create_object_debug_label(&self.shared, pipeline, label);
         Ok(Pipeline {
             handle: pipeline,
             kind: PipelineKind::Compute,
         })
     }
 
-    pub fn create_raster_pipeline(&self, desc: RasterPipelineDesc) -> Result<Pipeline, Error> {
+    pub fn create_raster_pipeline(&self, desc: RasterPipelineDesc, label: impl AsRef<str>) -> Result<Pipeline, Error> {
         let root_mappings = root_mappings();
 
         const MAX_STAGE: usize = 3;
@@ -411,8 +411,8 @@ impl Device {
                 return Err(Error::Vulkan(err));
             }
         };
-        debug!("create pipeline {pipeline:?}");
-        create_object_debug_name(&self.shared, pipeline, "raster-pipeline");
+        debug!("created raster pipeline {pipeline:?}[{}]", label.as_ref());
+        create_object_debug_label(&self.shared, pipeline, label);
         Ok(Pipeline {
             handle: pipeline,
             kind: PipelineKind::Raster,

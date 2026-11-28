@@ -6,7 +6,7 @@ use tracing::debug;
 use crate::core::{
     device::{Device, DeviceShared},
     types::*,
-    utils::{VulkanCheck, align_up, create_object_debug_name, format_bytes, get_mip_extent_2d},
+    utils::{VulkanCheck, align_up, create_object_debug_label, format_bytes, get_mip_extent_2d},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +127,7 @@ impl Device {
         domain: MemoryDomain,
         size: usize,
         memory_type_bits: u32,
-        name: impl AsRef<str>,
+        label: impl AsRef<str>,
     ) -> Result<MemoryBlock, MemoryBlockError> {
         let device = &self.shared;
 
@@ -141,11 +141,11 @@ impl Device {
             .memory_type_index(memory_type_index);
         let memory = unsafe { device.handle.allocate_memory(&allocate_info, None) }.check(device);
         debug!(
-            "allocate memory {memory:?}[{}], size {}, domain {domain:?}, memory_type {memory_type_bits:b}",
-            name.as_ref(),
+            "allocated memory {memory:?}[{}], size {}, domain {domain:?}, memory_type {memory_type_bits:b}",
+            label.as_ref(),
             format_bytes(size as u64),
         );
-        create_object_debug_name(device, memory, name);
+        create_object_debug_label(device, memory, label);
 
         let mapped_ptr = if requirements.required.contains(vk::MemoryPropertyFlags::HOST_VISIBLE) {
             let raw = unsafe {
@@ -236,13 +236,12 @@ impl Device {
     fn create_buffer_internal(
         &self,
         desc: BufferDescriptor,
-        name: impl AsRef<str>,
+        label: impl AsRef<str>,
     ) -> (vk::Buffer, vk::MemoryRequirements) {
         let device = &self.shared;
         let buffer_info = self.convert_buffer_desc(&desc);
         let buffer = unsafe { device.handle.create_buffer(&buffer_info, None) }.check(device);
-        debug!("create buffer {buffer:?}[{}], {desc:?}", name.as_ref());
-        create_object_debug_name(device, buffer, name);
+        create_object_debug_label(device, buffer, label);
         let requirements = unsafe { device.handle.get_buffer_memory_requirements(buffer) };
         (buffer, requirements)
     }
@@ -251,16 +250,16 @@ impl Device {
         &self,
         domain: MemoryDomain,
         desc: BufferDescriptor,
-        name: impl AsRef<str>,
+        label: impl AsRef<str>,
     ) -> Result<(Buffer, MemoryBlock), BufferError> {
-        let (buffer, memory_requirements) = self.create_buffer_internal(desc, &name);
+        let (buffer, memory_requirements) = self.create_buffer_internal(desc, &label);
         let allocation_size = memory_requirements.size;
-        let block_name = format!("{}_memory", name.as_ref());
+        let block_label = format!("{}_memory", label.as_ref());
         let block = self.create_memory_block(
             domain,
             allocation_size as usize,
             memory_requirements.memory_type_bits,
-            &block_name,
+            &block_label,
         )?;
 
         let device = &self.shared;
@@ -284,9 +283,9 @@ impl Device {
         block: &MemoryBlock,
         offset: usize,
         desc: BufferDescriptor,
-        name: impl AsRef<str>,
+        label: impl AsRef<str>,
     ) -> Result<Buffer, BufferError> {
-        let (buffer, memory_requirements) = self.create_buffer_internal(desc, name);
+        let (buffer, memory_requirements) = self.create_buffer_internal(desc, label);
 
         if memory_requirements.memory_type_bits & (1u32 << block.memory_type_index) == 0 {
             return Err(BufferError::IncapableMemory);
@@ -623,13 +622,12 @@ impl Device {
     fn create_image_internal(
         &self,
         desc: &ImageDescriptor,
-        name: impl AsRef<str>,
+        label: impl AsRef<str>,
     ) -> (vk::Image, vk::MemoryRequirements) {
         let device = &self.shared;
         let image_info = self.convert_image_desc(&desc);
         let image = unsafe { device.handle.create_image(&image_info, None) }.check(device);
-        debug!("create image {image:?}[{}], {desc:?}", name.as_ref());
-        create_object_debug_name(device, image, name);
+        create_object_debug_label(device, image, label);
         let requirements = unsafe { device.handle.get_image_memory_requirements(image) };
         (image, requirements)
     }
@@ -637,15 +635,15 @@ impl Device {
     pub fn create_image_dedicated(
         &self,
         desc: &ImageDescriptor,
-        name: impl AsRef<str>,
+        label: impl AsRef<str>,
     ) -> Result<(Image, MemoryBlock), ImageError> {
-        let (image, memory_requirements) = self.create_image_internal(desc, &name);
+        let (image, memory_requirements) = self.create_image_internal(desc, &label);
         let allocation_size = memory_requirements.size;
         let block = self.create_memory_block(
             MemoryDomain::DeviceLocal,
             allocation_size as usize,
             memory_requirements.memory_type_bits,
-            &name,
+            &label,
         )?;
 
         let device = &self.shared;
@@ -671,9 +669,9 @@ impl Device {
         block: &MemoryBlock,
         offset: usize,
         desc: &ImageDescriptor,
-        name: impl AsRef<str>,
+        label: impl AsRef<str>,
     ) -> Result<Image, ImageError> {
-        let (image, memory_requirements) = self.create_image_internal(desc, name);
+        let (image, memory_requirements) = self.create_image_internal(desc, label);
 
         if memory_requirements.memory_type_bits & (1u32 << block.memory_type_index) == 0 {
             return Err(ImageError::IncapableMemory);
@@ -890,7 +888,7 @@ impl Device {
         &self,
         capacity: usize,
         kind: DescriptorHeapKind,
-        name: impl AsRef<str>,
+        label: impl AsRef<str>,
     ) -> Result<DescriptorHeap, DescriptorHeapError> {
         let props = &self.shared.properties.descriptor_heap;
 
@@ -920,14 +918,14 @@ impl Device {
         let allocation_padding = allocation_alignment - 1;
         let allocation_size = payload_size + allocation_padding;
 
-        let back_buffer_name = format!("{}_back_buffer", name.as_ref());
+        let back_buffer_label = format!("{}_back_buffer", label.as_ref());
         let (buffer, memory) = self.create_buffer_dedicated(
             MemoryDomain::HostVisible,
             BufferDescriptor {
                 size: allocation_size as usize,
                 usage: BufferUsageFlags::SHADER_DEVICE_ADDRESS | BufferUsageFlags::DESCRIPTOR_HEAP,
             },
-            &back_buffer_name,
+            &back_buffer_label,
         )?;
 
         let payload_base = align_up(buffer.device_address, allocation_alignment);

@@ -11,7 +11,7 @@ use crate::core::{
     instance::InstanceShared,
     sync::SyncPoint,
     types::*,
-    utils::{VulkanCheck, create_object_debug_name},
+    utils::{VulkanCheck, create_object_debug_label},
 };
 
 pub const MAX_FRAMES_IN_FLIGHT: usize = 4;
@@ -163,11 +163,11 @@ impl FrameSlot {
         let fence_info = vk::FenceCreateInfo::default();
 
         let image_available = unsafe { device.handle.create_semaphore(&semaphore_info, None) }.check(device);
-        create_object_debug_name(device, image_available, "image_available");
+        create_object_debug_label(device, image_available, "image_available");
         let render_finished = unsafe { device.handle.create_semaphore(&semaphore_info, None) }.check(device);
-        create_object_debug_name(device, render_finished, "render_finished");
+        create_object_debug_label(device, render_finished, "render_finished");
         let present_fence = unsafe { device.handle.create_fence(&fence_info, None) }.check(device);
-        create_object_debug_name(device, present_fence, "present_fence");
+        create_object_debug_label(device, present_fence, "present_fence");
 
         Self {
             image_available,
@@ -609,7 +609,7 @@ impl Swapchain {
             "created swapchain {handle:?}[generation-{}], {:?}, image count {}, format {format:?}, color space {:?}, present mode {:?}",
             self.generation, params.extent, params.image_count, options.color_space, options.present_mode
         );
-        create_object_debug_name(&self.device, handle, format!("generation-{}", self.generation));
+        create_object_debug_label(&self.device, handle, format!("generation-{}", self.generation));
 
         let mut raw = [vk::Image::null(); MAX_SWAPCHAIN_IMAGES];
         let mut count = MAX_SWAPCHAIN_IMAGES as u32;
@@ -680,7 +680,7 @@ impl TargetView {
 }
 
 impl<'e> CmdEncoder<'e, state::Active> {
-    pub fn swapchain_frame_acquire_barrier(&self, frame: &SwapchainFrame) {
+    pub fn swapchain_frame_acquisition_barrier(&self, frame: &SwapchainFrame) {
         let barrier_infos = [vk::ImageMemoryBarrier2::default()
             .image(frame.image)
             .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
@@ -704,7 +704,7 @@ impl<'e> CmdEncoder<'e, state::Active> {
         unsafe { device.cmd_pipeline_barrier2(buffer, &dependency_info) };
     }
 
-    pub fn swapchain_frame_present_barrier(&self, frame: &SwapchainFrame) {
+    pub fn swapchain_frame_presentation_barrier(&self, frame: &SwapchainFrame) {
         let barrier_infos = [vk::ImageMemoryBarrier2::default()
             .image(frame.image)
             .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)

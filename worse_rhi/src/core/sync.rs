@@ -5,7 +5,7 @@ use tracing::debug;
 use crate::core::{
     StageFlags,
     device::{Device, DeviceShared},
-    utils::{VulkanCheck, create_object_debug_name},
+    utils::{VulkanCheck, create_object_debug_label},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,18 +78,18 @@ pub struct Timeline {
 }
 
 impl Timeline {
-    pub fn new(device: &Device, initial_value: u64, name: impl AsRef<str>) -> Self {
+    pub fn new(device: &Device, initial_value: u64, label: impl AsRef<str>) -> Self {
         let mut timeline_type = vk::SemaphoreTypeCreateInfo::default()
             .semaphore_type(vk::SemaphoreType::TIMELINE)
             .initial_value(initial_value);
         let timeline_info = vk::SemaphoreCreateInfo::default().push(&mut timeline_type);
         let timeline = unsafe { device.shared.handle.create_semaphore(&timeline_info, None) }.check(&device.shared);
         debug!(
-            "create timeline {timeline:?}[{}], initial value: {}",
-            name.as_ref(),
+            "created timeline {timeline:?}[{}], initial value: {}",
+            label.as_ref(),
             initial_value
         );
-        create_object_debug_name(&device.shared, timeline, name);
+        create_object_debug_label(&device.shared, timeline, label);
         Self {
             device: device.shared.clone(),
             semaphore: timeline,

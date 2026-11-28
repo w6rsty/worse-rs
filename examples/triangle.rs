@@ -41,8 +41,8 @@ const SHADER_SOURCE: SlangSource = slang_inline! {
     [shader("vertex")]
     VertexOutput vertex_main(uint vertex_index: SV_VertexID) {
         VertexOutput output;
-        output.position    = float4(positions[vertex_index], 0.0f, 1.0f);
-        output.color       = colors[vertex_index];
+        output.position = float4(positions[vertex_index], 0.0f, 1.0f);
+        output.color = colors[vertex_index];
         output.barycentric = barycentrics[vertex_index];
 
         return output;
@@ -53,8 +53,8 @@ const SHADER_SOURCE: SlangSource = slang_inline! {
 
     [shader("fragment")]
     float4 fragment_main(VertexOutput input) : SV_Target0 {
-        float3 d          = fwidth(input.barycentric);
-        float3 a3         = smoothstep(float3(0.0f), d * line_width, input.barycentric);
+        float3 d = fwidth(input.barycentric);
+        float3 a3 = smoothstep(float3(0.0f), d * line_width, input.barycentric);
         float edge_factor = min(min(a3.x, a3.y), a3.z);
 
         float3 final_color = lerp(line_color.rgb, input.color, edge_factor);
@@ -79,11 +79,13 @@ fn main() {
 
     let pipeline = {
         let mut compile_service = compile::CompileService::new().unwrap();
+        let shader_file_name = "triangle";
+        let shader_file_path = "triangle";
         let shader_source_token = compile_service
             .sources()
-            .enqueue_memory("triangle", "triangle", SHADER_SOURCE.as_str())
+            .enqueue_memory(shader_file_name, shader_file_path, SHADER_SOURCE.as_str())
             .unwrap();
-        let mut output = compile::MemoryOutput::default();
+        let mut compile_output = compile::MemoryOutput::default();
         let report = compile_service
             .compile_batch(
                 &compile::BatchConfig::default(),
@@ -97,7 +99,7 @@ fn main() {
                         compile::EntryPointRef::new("fragment_main", compile::Stage::Fragment),
                     ),
                 ],
-                &mut output,
+                &mut compile_output,
             )
             .unwrap();
         for job in report.jobs {
@@ -109,16 +111,19 @@ fn main() {
         compile_service.sources().release(shader_source_token).unwrap();
 
         device
-            .create_raster_pipeline(rhi::RasterPipelineDesc {
-                primitive: rhi::PrimitiveStages::Vertex {
-                    vertex: rhi::ShaderStage::new(&output.artifacts[0].1.words().unwrap(), "vertex_main"),
+            .create_raster_pipeline(
+                rhi::RasterPipelineDesc {
+                    primitive: rhi::PrimitiveStages::Vertex {
+                        vertex: rhi::ShaderStage::new(&compile_output.artifacts[0].1.words().unwrap(), "vertex_main"),
+                    },
+                    fragment: rhi::ShaderStage::new(&compile_output.artifacts[1].1.words().unwrap(), "fragment_main"),
+                    rasterizer: rhi::RasterizerState::default(),
+                    color_targets: &[rhi::ColorTargetDesc::default_with_format(rhi::PixelFormat::RGBA8Srgb)],
+                    depth_format: rhi::PixelFormat::D32Float,
+                    stencil_format: rhi::PixelFormat::Undefined,
                 },
-                fragment: rhi::ShaderStage::new(&output.artifacts[1].1.words().unwrap(), "fragment_main"),
-                rasterizer: rhi::RasterizerState::default(),
-                color_targets: &[rhi::ColorTargetDesc::default_with_format(rhi::PixelFormat::RGBA8Srgb)],
-                depth_format: rhi::PixelFormat::D32Float,
-                stencil_format: rhi::PixelFormat::Undefined,
-            })
+                "shading",
+            )
             .expect("failed to create pipeline")
     };
 
@@ -169,7 +174,7 @@ fn main() {
         let cmd_frame = cmd_frames[solt_index].take().unwrap().wait_and_reset().begin();
 
         let enc = cmd_frame.bump_encoder();
-        enc.swapchain_frame_acquire_barrier(&swapchain_frame);
+        enc.swapchain_frame_acquisition_barrier(&swapchain_frame);
         enc.begin_rendering(rhi::RenderingDesc {
             area: viewport,
             colors: &[rhi::ColorTarget {
@@ -191,7 +196,7 @@ fn main() {
         enc.set_stencil(rhi::DepthStencilState::default());
         enc.draw(3, 1, 0, 0);
         enc.end_rendering();
-        enc.swapchain_frame_present_barrier(&swapchain_frame);
+        enc.swapchain_frame_presentation_barrier(&swapchain_frame);
 
         last_finish_value += 1;
         let frame_end_point = timeline.sync_point(last_finish_value, rhi::StageFlags::ALL_COMMANDS);

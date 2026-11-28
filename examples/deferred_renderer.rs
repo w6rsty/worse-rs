@@ -25,7 +25,7 @@ const CAMERA_CLIP_STEP: f32 = 0.1;
 
 fn main() {
     let mut log_cfg = LogConfig::engine_preset();
-    log_cfg.filter = "info".to_string();
+    log_cfg.filter = "debug".to_string();
     let _log_guard = log::init(log_cfg).unwrap();
     let window = Arc::new(Window::new(&WindowDesc::default().initial_size(WIDTH, HEIGHT)).unwrap());
 
@@ -136,7 +136,7 @@ fn main() {
             &simulation_buffer.0,
             &camera,
         );
-        enc.swapchain_frame_acquire_barrier(&swapchain_frame);
+        enc.swapchain_frame_acquisition_barrier(&swapchain_frame);
         shading_pass(
             &enc,
             &shading_pipeline,
@@ -145,7 +145,7 @@ fn main() {
             &root_allocator,
             &camera,
         );
-        enc.swapchain_frame_present_barrier(&swapchain_frame);
+        enc.swapchain_frame_presentation_barrier(&swapchain_frame);
 
         last_finish_value += 1;
         let frame_finish_point = timeline.sync_point(last_finish_value, rhi::StageFlags::ALL_COMMANDS);
@@ -196,7 +196,10 @@ fn make_simulation_pipeline(device: &rhi::Device, compile_service: &mut compile:
         compile::Stage::Compute,
     );
     device
-        .create_compute_pipeline(rhi::ShaderStage::new(&cs_spirv.words().unwrap(), "compute_main"))
+        .create_compute_pipeline(
+            rhi::ShaderStage::new(&cs_spirv.words().unwrap(), "compute_main"),
+            "simulation",
+        )
         .unwrap()
 }
 
@@ -210,24 +213,27 @@ fn make_gbuffer_pipeline(device: &rhi::Device, compile_service: &mut compile::Co
         ],
     );
     device
-        .create_raster_pipeline(rhi::RasterPipelineDesc {
-            primitive: rhi::PrimitiveStages::Mesh {
-                task: None,
-                mesh: rhi::ShaderStage::new(&ms_spirv.words().unwrap(), "mesh_main"),
+        .create_raster_pipeline(
+            rhi::RasterPipelineDesc {
+                primitive: rhi::PrimitiveStages::Mesh {
+                    task: None,
+                    mesh: rhi::ShaderStage::new(&ms_spirv.words().unwrap(), "mesh_main"),
+                },
+                fragment: rhi::ShaderStage::new(&fs_spirv.words().unwrap(), "fragment_main"),
+                rasterizer: rhi::RasterizerState {
+                    cull_mode: rhi::CullMode::Back,
+                    front_face: rhi::FrontFace::CounterClockwise,
+                    ..Default::default()
+                },
+                color_targets: &[
+                    rhi::ColorTargetDesc::default_with_format(rhi::PixelFormat::RGBA8Unorm),
+                    rhi::ColorTargetDesc::default_with_format(rhi::PixelFormat::RGBA16Float),
+                ],
+                depth_format: rhi::PixelFormat::D32Float,
+                stencil_format: rhi::PixelFormat::Undefined,
             },
-            fragment: rhi::ShaderStage::new(&fs_spirv.words().unwrap(), "fragment_main"),
-            rasterizer: rhi::RasterizerState {
-                cull_mode: rhi::CullMode::Back,
-                front_face: rhi::FrontFace::CounterClockwise,
-                ..Default::default()
-            },
-            color_targets: &[
-                rhi::ColorTargetDesc::default_with_format(rhi::PixelFormat::RGBA8Unorm),
-                rhi::ColorTargetDesc::default_with_format(rhi::PixelFormat::RGBA16Float),
-            ],
-            depth_format: rhi::PixelFormat::D32Float,
-            stencil_format: rhi::PixelFormat::Undefined,
-        })
+            "gbuffer",
+        )
         .expect("failed to create pipeline")
 }
 
@@ -241,16 +247,19 @@ fn make_shading_pipeline(device: &rhi::Device, compile_service: &mut compile::Co
         ],
     );
     device
-        .create_raster_pipeline(rhi::RasterPipelineDesc {
-            primitive: rhi::PrimitiveStages::Vertex {
-                vertex: rhi::ShaderStage::new(&vs_spirv.words().unwrap(), "vertex_main"),
+        .create_raster_pipeline(
+            rhi::RasterPipelineDesc {
+                primitive: rhi::PrimitiveStages::Vertex {
+                    vertex: rhi::ShaderStage::new(&vs_spirv.words().unwrap(), "vertex_main"),
+                },
+                fragment: rhi::ShaderStage::new(&fs_spirv.words().unwrap(), "fragment_main"),
+                rasterizer: rhi::RasterizerState { ..Default::default() },
+                color_targets: &[rhi::ColorTargetDesc::default_with_format(rhi::PixelFormat::RGBA8Srgb)],
+                depth_format: rhi::PixelFormat::Undefined,
+                stencil_format: rhi::PixelFormat::Undefined,
             },
-            fragment: rhi::ShaderStage::new(&fs_spirv.words().unwrap(), "fragment_main"),
-            rasterizer: rhi::RasterizerState { ..Default::default() },
-            color_targets: &[rhi::ColorTargetDesc::default_with_format(rhi::PixelFormat::RGBA8Srgb)],
-            depth_format: rhi::PixelFormat::Undefined,
-            stencil_format: rhi::PixelFormat::Undefined,
-        })
+            "shading",
+        )
         .expect("failed to create pipeline")
 }
 
