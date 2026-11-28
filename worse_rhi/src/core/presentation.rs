@@ -674,7 +674,7 @@ impl TargetView {
             handle: frame.view,
             format: frame.format,
             extent: frame.extent,
-            aspect: TextureAspect::Color,
+            aspect: ImageAspect::Color,
         }
     }
 }

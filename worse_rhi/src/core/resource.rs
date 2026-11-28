@@ -187,7 +187,7 @@ pub enum BufferError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BufferDesc {
+pub struct BufferDescriptor {
     pub size: usize,
     pub usage: BufferUsageFlags,
 }
@@ -201,7 +201,7 @@ pub struct Buffer {
 }
 
 impl Device {
-    fn convert_buffer_desc<'a>(&'a self, desc: &BufferDesc) -> vk::BufferCreateInfo<'a> {
+    fn convert_buffer_desc<'a>(&'a self, desc: &BufferDescriptor) -> vk::BufferCreateInfo<'a> {
         let indices = &self.shared.queue_indices.flat;
         let sharing_mode = if indices.len() > 1 && desc.usage.contains(BufferUsageFlags::SHARED) {
             vk::SharingMode::CONCURRENT
@@ -216,7 +216,7 @@ impl Device {
             .queue_family_indices(&indices)
     }
 
-    pub fn query_buffer_memory_requirements(&self, desc: &BufferDesc) -> ResourceMemoryRequirements {
+    pub fn query_buffer_memory_requirements(&self, desc: &BufferDescriptor) -> ResourceMemoryRequirements {
         let buffer_info = self.convert_buffer_desc(&desc);
         let buffer_memory_info = vk::DeviceBufferMemoryRequirements::default().create_info(&buffer_info);
         let mut requirements_info = vk::MemoryRequirements2::default();
@@ -233,7 +233,11 @@ impl Device {
         }
     }
 
-    fn create_buffer_internal(&self, desc: BufferDesc, name: impl AsRef<str>) -> (vk::Buffer, vk::MemoryRequirements) {
+    fn create_buffer_internal(
+        &self,
+        desc: BufferDescriptor,
+        name: impl AsRef<str>,
+    ) -> (vk::Buffer, vk::MemoryRequirements) {
         let device = &self.shared;
         let buffer_info = self.convert_buffer_desc(&desc);
         let buffer = unsafe { device.handle.create_buffer(&buffer_info, None) }.check(device);
@@ -246,7 +250,7 @@ impl Device {
     pub fn create_buffer_dedicated(
         &self,
         domain: MemoryDomain,
-        desc: BufferDesc,
+        desc: BufferDescriptor,
         name: impl AsRef<str>,
     ) -> Result<(Buffer, MemoryBlock), BufferError> {
         let (buffer, memory_requirements) = self.create_buffer_internal(desc, &name);
@@ -279,7 +283,7 @@ impl Device {
         &self,
         block: &MemoryBlock,
         offset: usize,
-        desc: BufferDesc,
+        desc: BufferDescriptor,
         name: impl AsRef<str>,
     ) -> Result<Buffer, BufferError> {
         let (buffer, memory_requirements) = self.create_buffer_internal(desc, name);
@@ -467,7 +471,7 @@ impl Buffer {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum TextureError {
+pub enum ImageError {
     #[error("memory block error: {0}")]
     MemoryBlock(#[from] MemoryBlockError),
     #[error("placement of buffer is out of bound")]
@@ -479,48 +483,46 @@ pub enum TextureError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextureDesc {
-    pub dimension: TextureDimension,
+pub struct ImageDescriptor {
+    pub dimension: ImageDimension,
     pub format: PixelFormat,
     pub extent: Extent3D,
     pub mip_levels: u32,
     pub array_layers: u32,
     pub samples: SampleCount,
-    pub usage: TextureUsageFlags,
-    pub flags: TextureCreateFlags,
+    pub usage: ImageUsageFlags,
+    pub flags: ImageCreateFlags,
 }
 
-impl TextureDesc {
+impl ImageDescriptor {
     pub fn default() -> Self {
         Self {
-            dimension: TextureDimension::Dimension2D,
+            dimension: ImageDimension::D2,
             format: PixelFormat::Undefined,
             extent: Extent3D::default(),
             mip_levels: 1,
             array_layers: 1,
             samples: SampleCount::Count1,
-            usage: TextureUsageFlags::empty(),
-            flags: TextureCreateFlags::empty(),
+            usage: ImageUsageFlags::empty(),
+            flags: ImageCreateFlags::empty(),
         }
     }
 
     pub fn new_default_2d(width: u32, height: u32) -> Self {
-        Self::default()
-            .dimension(TextureDimension::Dimension2D)
-            .extent(Extent3D {
-                width,
-                height,
-                depth: 1,
-            })
+        Self::default().dimension(ImageDimension::D2).extent(Extent3D {
+            width,
+            height,
+            depth: 1,
+        })
     }
 
     pub fn new_default_depth(width: u32, height: u32) -> Self {
         Self::new_default_2d(width, height)
             .format(PixelFormat::D32Float)
-            .usage(TextureUsageFlags::DEPTH_STENCIL_ATTACHMENT)
+            .usage(ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT)
     }
 
-    pub fn dimension(mut self, dimension: TextureDimension) -> Self {
+    pub fn dimension(mut self, dimension: ImageDimension) -> Self {
         self.dimension = dimension;
         self
     }
@@ -544,45 +546,42 @@ impl TextureDesc {
         self.samples = samples;
         self
     }
-    pub fn usage(mut self, usage: TextureUsageFlags) -> Self {
+    pub fn usage(mut self, usage: ImageUsageFlags) -> Self {
         self.usage = usage;
         self
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Texture {
+pub struct Image {
     pub(crate) handle: vk::Image,
-    pub dimension: TextureDimension,
+    pub dimension: ImageDimension,
     pub format: PixelFormat,
     pub extent: Extent3D,
     pub mip_levels: u32,
     pub array_layers: u32,
     pub samples: SampleCount,
-    pub usage: TextureUsageFlags,
+    pub usage: ImageUsageFlags,
 }
 
 impl Device {
-    fn convert_texture_desc<'a>(&'a self, desc: &TextureDesc) -> vk::ImageCreateInfo<'a> {
+    fn convert_image_desc<'a>(&'a self, desc: &ImageDescriptor) -> vk::ImageCreateInfo<'a> {
         let indices = &self.shared.queue_indices.flat;
-        let sharing_mode = if indices.len() > 1 && desc.flags.contains(TextureCreateFlags::SHARED) {
+        let sharing_mode = if indices.len() > 1 && desc.flags.contains(ImageCreateFlags::SHARED) {
             vk::SharingMode::CONCURRENT
         } else {
             vk::SharingMode::EXCLUSIVE
         };
 
-        let mut texture_flag = vk::ImageCreateFlags::empty();
-        if desc.flags.contains(TextureCreateFlags::ALIAS) {
-            texture_flag |= vk::ImageCreateFlags::ALIAS;
+        let mut image_flag = vk::ImageCreateFlags::empty();
+        if desc.flags.contains(ImageCreateFlags::ALIAS) {
+            image_flag |= vk::ImageCreateFlags::ALIAS;
         }
-        if desc.flags.contains(TextureCreateFlags::SPARSE) {
-            texture_flag |= vk::ImageCreateFlags::SPARSE_BINDING | vk::ImageCreateFlags::SPARSE_RESIDENCY
+        if desc.flags.contains(ImageCreateFlags::SPARSE) {
+            image_flag |= vk::ImageCreateFlags::SPARSE_BINDING | vk::ImageCreateFlags::SPARSE_RESIDENCY
         }
-        if desc
-            .flags
-            .contains(TextureCreateFlags::ALIAS | TextureCreateFlags::SPARSE)
-        {
-            texture_flag |= vk::ImageCreateFlags::SPARSE_ALIASED;
+        if desc.flags.contains(ImageCreateFlags::ALIAS | ImageCreateFlags::SPARSE) {
+            image_flag |= vk::ImageCreateFlags::SPARSE_ALIASED;
         }
 
         vk::ImageCreateInfo::default()
@@ -599,19 +598,19 @@ impl Device {
             .usage(desc.usage.into())
             .sharing_mode(sharing_mode)
             .queue_family_indices(&indices)
-            .flags(texture_flag)
+            .flags(image_flag)
             .tiling(vk::ImageTiling::OPTIMAL)
             .initial_layout(vk::ImageLayout::UNDEFINED)
     }
 
-    pub fn query_texture_memory_requirements(&self, desc: &TextureDesc) -> ResourceMemoryRequirements {
-        let texture_info = self.convert_texture_desc(desc);
-        let texture_memory_info = vk::DeviceImageMemoryRequirements::default().create_info(&texture_info);
+    pub fn query_image_memory_requirements(&self, desc: &ImageDescriptor) -> ResourceMemoryRequirements {
+        let image_info = self.convert_image_desc(desc);
+        let image_memory_info = vk::DeviceImageMemoryRequirements::default().create_info(&image_info);
         let mut requirements_info = vk::MemoryRequirements2::default();
         unsafe {
             self.shared
                 .handle
-                .get_device_image_memory_requirements(&texture_memory_info, &mut requirements_info);
+                .get_device_image_memory_requirements(&image_memory_info, &mut requirements_info);
         };
         let requirements = requirements_info.memory_requirements;
         ResourceMemoryRequirements {
@@ -621,26 +620,26 @@ impl Device {
         }
     }
 
-    fn create_texture_internal(
+    fn create_image_internal(
         &self,
-        desc: &TextureDesc,
+        desc: &ImageDescriptor,
         name: impl AsRef<str>,
     ) -> (vk::Image, vk::MemoryRequirements) {
         let device = &self.shared;
-        let texture_info = self.convert_texture_desc(&desc);
-        let texture = unsafe { device.handle.create_image(&texture_info, None) }.check(device);
-        debug!("create texture {texture:?}[{}], {desc:?}", name.as_ref());
-        create_object_debug_name(device, texture, name);
-        let requirements = unsafe { device.handle.get_image_memory_requirements(texture) };
-        (texture, requirements)
+        let image_info = self.convert_image_desc(&desc);
+        let image = unsafe { device.handle.create_image(&image_info, None) }.check(device);
+        debug!("create image {image:?}[{}], {desc:?}", name.as_ref());
+        create_object_debug_name(device, image, name);
+        let requirements = unsafe { device.handle.get_image_memory_requirements(image) };
+        (image, requirements)
     }
 
-    pub fn create_texture_dedicated(
+    pub fn create_image_dedicated(
         &self,
-        desc: &TextureDesc,
+        desc: &ImageDescriptor,
         name: impl AsRef<str>,
-    ) -> Result<(Texture, MemoryBlock), TextureError> {
-        let (texture, memory_requirements) = self.create_texture_internal(desc, &name);
+    ) -> Result<(Image, MemoryBlock), ImageError> {
+        let (image, memory_requirements) = self.create_image_internal(desc, &name);
         let allocation_size = memory_requirements.size;
         let block = self.create_memory_block(
             MemoryDomain::DeviceLocal,
@@ -650,11 +649,11 @@ impl Device {
         )?;
 
         let device = &self.shared;
-        unsafe { device.handle.bind_image_memory(texture, block.memory, 0) }.check(device);
+        unsafe { device.handle.bind_image_memory(image, block.memory, 0) }.check(device);
 
         Ok((
-            Texture {
-                handle: texture,
+            Image {
+                handle: image,
                 dimension: desc.dimension,
                 format: desc.format,
                 extent: desc.extent,
@@ -667,36 +666,36 @@ impl Device {
         ))
     }
 
-    pub fn create_texture_placed(
+    pub fn create_image_placed(
         &self,
         block: &MemoryBlock,
         offset: usize,
-        desc: &TextureDesc,
+        desc: &ImageDescriptor,
         name: impl AsRef<str>,
-    ) -> Result<Texture, TextureError> {
-        let (texture, memory_requirements) = self.create_texture_internal(desc, name);
+    ) -> Result<Image, ImageError> {
+        let (image, memory_requirements) = self.create_image_internal(desc, name);
 
         if memory_requirements.memory_type_bits & (1u32 << block.memory_type_index) == 0 {
-            return Err(TextureError::IncapableMemory);
+            return Err(ImageError::IncapableMemory);
         }
 
         let placed_size = memory_requirements.size as usize;
         let placed_offset = align_up(offset, memory_requirements.alignment as usize);
 
         if placed_offset + placed_size > block.size {
-            return Err(TextureError::PlacementOutOfBound);
+            return Err(ImageError::PlacementOutOfBound);
         }
 
         let device = &self.shared;
         unsafe {
             device
                 .handle
-                .bind_image_memory(texture, block.memory, offset as vk::DeviceAddress)
+                .bind_image_memory(image, block.memory, offset as vk::DeviceAddress)
         }
         .check(device);
 
-        Ok(Texture {
-            handle: texture,
+        Ok(Image {
+            handle: image,
             dimension: desc.dimension,
             format: desc.format,
             extent: desc.extent,
@@ -707,51 +706,72 @@ impl Device {
         })
     }
 
-    pub fn destory_texture(&self, texture: Texture) {
-        unsafe { self.shared.handle.destroy_image(texture.handle, None) };
+    pub fn destory_image(&self, image: Image) {
+        unsafe { self.shared.handle.destroy_image(image.handle, None) };
     }
 }
 
-#[derive(Debug)]
-pub struct TextureViewDesc {
-    pub(crate) texture: vk::Image,
+#[derive(Debug, Clone)]
+pub struct ImageViewDescriptor {
     pub format: PixelFormat,
-    pub dimension: TextureDimension,
+    pub kind: ImageViewKind,
     pub mip_range: Range<u32>,
     pub layer_range: Range<u32>,
-    pub aspect: TextureAspect,
+    pub aspect: ImageAspect,
 }
 
-impl TextureViewDesc {
-    pub fn new(texture: &Texture, mip_range: Range<u32>, layer_range: Range<u32>, aspect: TextureAspect) -> Self {
+impl ImageViewDescriptor {
+    pub fn new(
+        image: &Image,
+        kind: ImageViewKind,
+        mip_range: Range<u32>,
+        layer_range: Range<u32>,
+        aspect: ImageAspect,
+    ) -> Self {
         Self {
-            texture: texture.handle,
-            format: texture.format,
-            dimension: texture.dimension,
+            format: image.format,
+            kind,
             mip_range,
             layer_range,
             aspect,
         }
     }
+}
 
-    pub fn new_default_range(texture: &Texture, aspect: TextureAspect) -> Self {
-        Self::new(texture, Range { start: 0, end: 1 }, Range { start: 0, end: 1 }, aspect)
+impl Image {
+    pub fn whole_range_descriptor(&self, kind: ImageViewKind, aspect: ImageAspect) -> ImageViewDescriptor {
+        ImageViewDescriptor::new(
+            self,
+            kind,
+            Range {
+                start: 0,
+                end: self.mip_levels,
+            },
+            Range {
+                start: 0,
+                end: self.array_layers,
+            },
+            aspect,
+        )
     }
 }
 
-fn convert_texture_view_desc<'desc>(desc: &'desc TextureViewDesc) -> vk::ImageViewCreateInfo<'desc> {
-    vk::ImageViewCreateInfo::default()
-        .image(desc.texture)
-        .view_type(desc.dimension.into())
-        .format(desc.format.into())
-        .subresource_range(
-            vk::ImageSubresourceRange::default()
-                .aspect_mask(desc.aspect.into())
-                .base_mip_level(desc.mip_range.start)
-                .level_count(desc.mip_range.end - desc.mip_range.start)
-                .base_array_layer(desc.layer_range.start)
-                .layer_count(desc.layer_range.end - desc.layer_range.start),
-        )
+// image is excluded
+impl From<ImageViewDescriptor> for vk::ImageViewCreateInfo<'_> {
+    fn from(value: ImageViewDescriptor) -> Self {
+        vk::ImageViewCreateInfo::default()
+            .image(vk::Image::null())
+            .view_type(value.kind.into())
+            .format(value.format.into())
+            .subresource_range(
+                vk::ImageSubresourceRange::default()
+                    .aspect_mask(value.aspect.into())
+                    .base_mip_level(value.mip_range.start)
+                    .level_count(value.mip_range.end - value.mip_range.start)
+                    .base_array_layer(value.layer_range.start)
+                    .layer_count(value.layer_range.end - value.layer_range.start),
+            )
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -759,24 +779,24 @@ pub struct TargetView {
     pub(crate) handle: vk::ImageView,
     pub format: PixelFormat,
     pub extent: Extent2D,
-    pub aspect: TextureAspect,
+    pub aspect: ImageAspect,
 }
 
 impl Device {
-    pub fn create_target_view(&self, texture: &Texture, view_desc: &TextureViewDesc) -> TargetView {
+    pub fn create_target_view(&self, image: &Image, view_desc: &ImageViewDescriptor) -> TargetView {
         let device = &self.shared;
-        let view_info = convert_texture_view_desc(&view_desc);
+        let view_info = vk::ImageViewCreateInfo::from(view_desc.clone()).image(image.handle);
         let view = unsafe { device.handle.create_image_view(&view_info, None) }.check(device);
         let extent = get_mip_extent_2d(
             Extent2D {
-                width: texture.extent.width,
-                height: texture.extent.height,
+                width: image.extent.width,
+                height: image.extent.height,
             },
             view_desc.mip_range.start,
         );
         TargetView {
             handle: view,
-            format: texture.format,
+            format: image.format,
             extent,
             aspect: view_desc.aspect,
         }
@@ -788,7 +808,7 @@ impl Device {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct SamplerDesc {
+pub struct SamplerDescriptor {
     pub min_filter: FilterKind,
     pub mag_filter: FilterKind,
     pub mipmap_mode: FilterKind,
@@ -799,7 +819,7 @@ pub struct SamplerDesc {
     pub compare: Option<CompareOp>,
 }
 
-impl Default for SamplerDesc {
+impl Default for SamplerDescriptor {
     fn default() -> Self {
         Self {
             min_filter: FilterKind::Linear,
@@ -814,8 +834,8 @@ impl Default for SamplerDesc {
     }
 }
 
-impl From<SamplerDesc> for vk::SamplerCreateInfo<'static> {
-    fn from(value: SamplerDesc) -> Self {
+impl From<SamplerDescriptor> for vk::SamplerCreateInfo<'static> {
+    fn from(value: SamplerDescriptor) -> Self {
         let mut info = vk::SamplerCreateInfo::default()
             .min_filter(value.min_filter.into())
             .mag_filter(value.mag_filter.into())
@@ -850,7 +870,7 @@ pub enum DescriptorHeapError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DescriptorHeapKind {
-    Texture,
+    Image,
     Sampler,
 }
 
@@ -875,7 +895,7 @@ impl Device {
         let props = &self.shared.properties.descriptor_heap;
 
         let (reserved_alignment, heap_alignment, reserved_size, descriptor_size) = match kind {
-            DescriptorHeapKind::Texture => (
+            DescriptorHeapKind::Image => (
                 props.image_descriptor_alignment,
                 props.resource_heap_alignment,
                 props.min_resource_heap_reserved_range,
@@ -903,7 +923,7 @@ impl Device {
         let back_buffer_name = format!("{}_back_buffer", name.as_ref());
         let (buffer, memory) = self.create_buffer_dedicated(
             MemoryDomain::HostVisible,
-            BufferDesc {
+            BufferDescriptor {
                 size: allocation_size as usize,
                 usage: BufferUsageFlags::SHADER_DEVICE_ADDRESS | BufferUsageFlags::DESCRIPTOR_HEAP,
             },
@@ -946,19 +966,20 @@ impl Device {
 }
 
 impl DescriptorHeap {
-    pub fn write_texture_descriptor(
+    fn write_image(
         &self,
         index: usize,
-        desc: &TextureViewDesc,
-        kind: TextureDescriptorKind,
+        image: &Image,
+        desc: &ImageViewDescriptor,
+        kind: ImageDescriptorKind,
     ) -> Result<(), DescriptorHeapError> {
-        assert_eq!(self.kind, DescriptorHeapKind::Texture);
+        assert_eq!(self.kind, DescriptorHeapKind::Image);
         if index >= self.capacity {
             return Err(DescriptorHeapError::IndexOutOfBound(self.capacity, index));
         }
 
         let mut view_usage = vk::ImageViewUsageCreateInfo::default().usage(kind.into());
-        let mut view_info = convert_texture_view_desc(&desc);
+        let mut view_info = vk::ImageViewCreateInfo::from(desc.clone()).image(image.handle);
         view_info = view_info.push(&mut view_usage);
         let descriptor_info = [vk::ImageDescriptorInfoEXT::default()
             .view(&view_info)
@@ -983,7 +1004,25 @@ impl DescriptorHeap {
         Ok(())
     }
 
-    pub fn write_sampler_descriptor(&self, index: usize, desc: &SamplerDesc) -> Result<(), DescriptorHeapError> {
+    pub fn write_sampled_image(
+        &self,
+        index: usize,
+        image: &Image,
+        desc: &ImageViewDescriptor,
+    ) -> Result<(), DescriptorHeapError> {
+        self.write_image(index, image, desc, ImageDescriptorKind::Sampled)
+    }
+
+    pub fn write_storage_image(
+        &self,
+        index: usize,
+        image: &Image,
+        desc: &ImageViewDescriptor,
+    ) -> Result<(), DescriptorHeapError> {
+        self.write_image(index, image, desc, ImageDescriptorKind::Storage)
+    }
+
+    pub fn write_sampler(&self, index: usize, desc: &SamplerDescriptor) -> Result<(), DescriptorHeapError> {
         assert_eq!(self.kind, DescriptorHeapKind::Sampler);
         if index >= self.capacity {
             return Err(DescriptorHeapError::IndexOutOfBound(self.capacity, index));

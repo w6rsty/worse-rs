@@ -203,44 +203,53 @@ impl BufferUsageFlags {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextureDimension {
-    Dimension1D,
-    Dimension2D,
-    Dimension3D,
+pub enum ImageDimension {
+    D1,
+    D2,
+    D3,
     Cube,
-    Dimension2DArray,
+    D2Array,
     CubeArray,
 }
 
-impl From<TextureDimension> for vk::ImageType {
-    fn from(value: TextureDimension) -> Self {
+impl From<ImageDimension> for vk::ImageType {
+    fn from(value: ImageDimension) -> Self {
         match value {
-            TextureDimension::Dimension1D => vk::ImageType::TYPE_1D,
-            TextureDimension::Dimension3D => vk::ImageType::TYPE_3D,
-            TextureDimension::Dimension2D
-            | TextureDimension::Cube
-            | TextureDimension::Dimension2DArray
-            | TextureDimension::CubeArray => vk::ImageType::TYPE_2D,
+            ImageDimension::D1 => vk::ImageType::TYPE_1D,
+            ImageDimension::D3 => vk::ImageType::TYPE_3D,
+            ImageDimension::D2 | ImageDimension::Cube | ImageDimension::D2Array | ImageDimension::CubeArray => {
+                vk::ImageType::TYPE_2D
+            }
         }
     }
 }
 
-impl From<TextureDimension> for vk::ImageViewType {
-    fn from(value: TextureDimension) -> Self {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageViewKind {
+    D1,
+    D2,
+    D3,
+    Cube,
+    D2Array,
+    CubeArray,
+}
+
+impl From<ImageViewKind> for vk::ImageViewType {
+    fn from(value: ImageViewKind) -> Self {
         match value {
-            TextureDimension::Dimension1D => vk::ImageViewType::TYPE_1D,
-            TextureDimension::Dimension2D => vk::ImageViewType::TYPE_2D,
-            TextureDimension::Dimension3D => vk::ImageViewType::TYPE_3D,
-            TextureDimension::Cube => vk::ImageViewType::CUBE,
-            TextureDimension::Dimension2DArray => vk::ImageViewType::TYPE_2D_ARRAY,
-            TextureDimension::CubeArray => vk::ImageViewType::CUBE_ARRAY,
+            ImageViewKind::D1 => vk::ImageViewType::TYPE_1D,
+            ImageViewKind::D2 => vk::ImageViewType::TYPE_2D,
+            ImageViewKind::D3 => vk::ImageViewType::TYPE_3D,
+            ImageViewKind::Cube => vk::ImageViewType::CUBE,
+            ImageViewKind::D2Array => vk::ImageViewType::TYPE_2D_ARRAY,
+            ImageViewKind::CubeArray => vk::ImageViewType::CUBE_ARRAY,
         }
     }
 }
 
 bitflags::bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct TextureUsageFlags : u32 {
+    pub struct ImageUsageFlags : u32 {
         const SAMPLED                  = 1 << 0;
         const STORAGE                  = 1 << 1;
         const COLOR_ATTACHMENT         = 1 << 2;
@@ -250,26 +259,26 @@ bitflags::bitflags! {
     }
 }
 
-impl From<TextureUsageFlags> for vk::ImageUsageFlags {
-    fn from(value: TextureUsageFlags) -> Self {
+impl From<ImageUsageFlags> for vk::ImageUsageFlags {
+    fn from(value: ImageUsageFlags) -> Self {
         let mut result = vk::ImageUsageFlags::empty();
 
-        if value.contains(TextureUsageFlags::SAMPLED) {
+        if value.contains(ImageUsageFlags::SAMPLED) {
             result |= vk::ImageUsageFlags::SAMPLED;
         }
-        if value.contains(TextureUsageFlags::STORAGE) {
+        if value.contains(ImageUsageFlags::STORAGE) {
             result |= vk::ImageUsageFlags::STORAGE;
         }
-        if value.contains(TextureUsageFlags::COLOR_ATTACHMENT) {
+        if value.contains(ImageUsageFlags::COLOR_ATTACHMENT) {
             result |= vk::ImageUsageFlags::COLOR_ATTACHMENT;
         }
-        if value.contains(TextureUsageFlags::DEPTH_STENCIL_ATTACHMENT) {
+        if value.contains(ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT) {
             result |= vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT;
         }
-        if value.contains(TextureUsageFlags::TRANSFER_SRC) {
+        if value.contains(ImageUsageFlags::TRANSFER_SRC) {
             result |= vk::ImageUsageFlags::TRANSFER_SRC;
         }
-        if value.contains(TextureUsageFlags::TRANSFER_DST) {
+        if value.contains(ImageUsageFlags::TRANSFER_DST) {
             result |= vk::ImageUsageFlags::TRANSFER_DST;
         }
 
@@ -279,7 +288,7 @@ impl From<TextureUsageFlags> for vk::ImageUsageFlags {
 
 bitflags::bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct TextureCreateFlags : u32 {
+    pub struct ImageCreateFlags : u32 {
         const SHARED = 1 << 0;
         const ALIAS  = 1 << 1;
         const SPARSE = 1 << 2;
@@ -312,25 +321,25 @@ impl From<SampleCount> for vk::SampleCountFlags {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextureDescriptorKind {
+pub enum ImageDescriptorKind {
     Sampled,
     Storage,
 }
 
-impl From<TextureDescriptorKind> for vk::DescriptorType {
-    fn from(value: TextureDescriptorKind) -> Self {
+impl From<ImageDescriptorKind> for vk::DescriptorType {
+    fn from(value: ImageDescriptorKind) -> Self {
         match value {
-            TextureDescriptorKind::Sampled => vk::DescriptorType::SAMPLED_IMAGE,
-            TextureDescriptorKind::Storage => vk::DescriptorType::STORAGE_IMAGE,
+            ImageDescriptorKind::Sampled => vk::DescriptorType::SAMPLED_IMAGE,
+            ImageDescriptorKind::Storage => vk::DescriptorType::STORAGE_IMAGE,
         }
     }
 }
 
-impl From<TextureDescriptorKind> for vk::ImageUsageFlags {
-    fn from(value: TextureDescriptorKind) -> Self {
+impl From<ImageDescriptorKind> for vk::ImageUsageFlags {
+    fn from(value: ImageDescriptorKind) -> Self {
         match value {
-            TextureDescriptorKind::Sampled => vk::ImageUsageFlags::SAMPLED,
-            TextureDescriptorKind::Storage => vk::ImageUsageFlags::STORAGE,
+            ImageDescriptorKind::Sampled => vk::ImageUsageFlags::SAMPLED,
+            ImageDescriptorKind::Storage => vk::ImageUsageFlags::STORAGE,
         }
     }
 }
@@ -717,7 +726,7 @@ pub enum MemoryKind {
     CPUVisible,
     GPUOnly,
     ReadBack,
-    TextureDescriptorHeap,
+    ImageDescriptorHeap,
     SamplerDescriptorHeap,
 }
 
@@ -810,18 +819,18 @@ impl Rect2D {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TextureAspect {
+pub enum ImageAspect {
     Color,
     Depth,
     Stencil,
 }
 
-impl From<TextureAspect> for vk::ImageAspectFlags {
-    fn from(value: TextureAspect) -> Self {
+impl From<ImageAspect> for vk::ImageAspectFlags {
+    fn from(value: ImageAspect) -> Self {
         match value {
-            TextureAspect::Color => vk::ImageAspectFlags::COLOR,
-            TextureAspect::Depth => vk::ImageAspectFlags::DEPTH,
-            TextureAspect::Stencil => vk::ImageAspectFlags::STENCIL,
+            ImageAspect::Color => vk::ImageAspectFlags::COLOR,
+            ImageAspect::Depth => vk::ImageAspectFlags::DEPTH,
+            ImageAspect::Stencil => vk::ImageAspectFlags::STENCIL,
         }
     }
 }

@@ -32,10 +32,10 @@ fn main() {
     let (_instance, device) = make_context(window.clone());
 
     let root_allocator = RootBumpAllocator::new(512, &device);
-    let texture_descriptor_heap = device
-        .create_descriptor_heap(32, rhi::DescriptorHeapKind::Texture, "texture_descriptor_heap")
+    let image_descriptor_heap = device
+        .create_descriptor_heap(32, rhi::DescriptorHeapKind::Image, "image_descriptor_heap")
         .unwrap();
-    let texture_allocator = TextureAllocator::new(256 * 1024 * 1024, &device);
+    let image_allocator = ImageAllocator::new(256 * 1024 * 1024, &device);
 
     let mut compile_service = compile::CompileService::new().unwrap();
     let simulation_pipeline = make_simulation_pipeline(&device, &mut compile_service);
@@ -94,7 +94,7 @@ fn main() {
         let active_cmd_frame = cmd_frame.wait_and_reset().begin();
 
         root_allocator.reset();
-        texture_allocator.reset();
+        image_allocator.reset();
 
         let enc = active_cmd_frame.bump_encoder();
 
@@ -104,10 +104,10 @@ fn main() {
         gbuffer = Some(GBuffer::create(
             &enc,
             window_extent,
-            &texture_allocator,
-            &texture_descriptor_heap,
+            &image_allocator,
+            &image_descriptor_heap,
         ));
-        enc.bind_descriptor_heap(&texture_descriptor_heap);
+        enc.bind_descriptor_heap(&image_descriptor_heap);
 
         enc.barrier(
             rhi::StageFlags::MESH,
@@ -172,7 +172,7 @@ fn main() {
     device.destroy_pipeline(shading_pipeline);
     device.destroy_buffer(simulation_buffer.0);
     device.destroy_memory_block(simulation_buffer.1);
-    device.destroy_descriptor_heap(texture_descriptor_heap);
+    device.destroy_descriptor_heap(image_descriptor_heap);
     swapchain.destroy();
 }
 
@@ -415,7 +415,7 @@ fn shading_pass(
 }
 
 fn make_simulation_buffer(device: &rhi::Device) -> (rhi::Buffer, rhi::MemoryBlock) {
-    let simulation_buffer_desc = rhi::BufferDesc {
+    let simulation_buffer_desc = rhi::BufferDescriptor {
         size: size_of::<Particle>() * PARTICLE_COUNTS,
         usage: rhi::BufferUsageFlags::SHADER_DEVICE_ADDRESS | rhi::BufferUsageFlags::STORAGE,
     };
@@ -565,7 +565,7 @@ impl<'a> RootBumpAllocator<'a> {
         let (buffer, memory) = device
             .create_buffer_dedicated(
                 rhi::MemoryDomain::HostVisible,
-                rhi::BufferDesc {
+                rhi::BufferDescriptor {
                     size: capacity,
                     usage: rhi::BufferUsageFlags::UNIFORM | rhi::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
                 },
@@ -602,36 +602,36 @@ impl Drop for RootBumpAllocator<'_> {
     }
 }
 
-struct TextureAllocator<'a> {
+struct ImageAllocator<'a> {
     device: &'a rhi::Device,
     memory: rhi::MemoryBlock,
-    state: RefCell<TextureAllocatorState>,
+    state: RefCell<ImageAllocatorState>,
 }
 
 #[derive(Clone, Copy)]
-struct TextureAllocatorState {
+struct ImageAllocatorState {
     cursor: usize,
     capacity: usize,
 }
 
-impl<'a> TextureAllocator<'a> {
+impl<'a> ImageAllocator<'a> {
     pub fn new(capacity: usize, device: &'a rhi::Device) -> Self {
         let memory_type = device
-            .query_texture_memory_requirements(
-                &rhi::TextureDesc::new_default_2d(1, 1)
+            .query_image_memory_requirements(
+                &rhi::ImageDescriptor::new_default_2d(1, 1)
                     .format(rhi::PixelFormat::RGBA8Unorm)
-                    .usage(rhi::TextureUsageFlags::SAMPLED | rhi::TextureUsageFlags::COLOR_ATTACHMENT),
+                    .usage(rhi::ImageUsageFlags::SAMPLED | rhi::ImageUsageFlags::COLOR_ATTACHMENT),
             )
             .memory_type_bits
             | device
-                .query_texture_memory_requirements(
-                    &rhi::TextureDesc::new_default_2d(1, 1)
+                .query_image_memory_requirements(
+                    &rhi::ImageDescriptor::new_default_2d(1, 1)
                         .format(rhi::PixelFormat::RGBA16Float)
-                        .usage(rhi::TextureUsageFlags::SAMPLED | rhi::TextureUsageFlags::COLOR_ATTACHMENT),
+                        .usage(rhi::ImageUsageFlags::SAMPLED | rhi::ImageUsageFlags::COLOR_ATTACHMENT),
                 )
                 .memory_type_bits
             | device
-                .query_texture_memory_requirements(&rhi::TextureDesc::new_default_depth(1, 1))
+                .query_image_memory_requirements(&rhi::ImageDescriptor::new_default_depth(1, 1))
                 .memory_type_bits;
 
         let memory = device
@@ -639,32 +639,32 @@ impl<'a> TextureAllocator<'a> {
                 rhi::MemoryDomain::DeviceLocal,
                 capacity,
                 memory_type,
-                "texture_allocator_back_memory",
+                "image_allocator_back_memory",
             )
             .unwrap();
 
         Self {
             device,
             memory,
-            state: RefCell::new(TextureAllocatorState { cursor: 0, capacity }),
+            state: RefCell::new(ImageAllocatorState { cursor: 0, capacity }),
         }
     }
 
-    pub fn allocate(&self, desc: &rhi::TextureDesc, name: impl AsRef<str>) -> rhi::Texture {
+    pub fn allocate(&self, desc: &rhi::ImageDescriptor, name: impl AsRef<str>) -> rhi::Image {
         let state = self.state.borrow().clone();
 
-        let requirements = self.device.query_texture_memory_requirements(desc);
+        let requirements = self.device.query_image_memory_requirements(desc);
 
         let start = align_up(state.cursor, requirements.device_alignment as usize);
         let end = start + requirements.device_size as usize;
         assert!(end <= state.capacity);
 
-        let texture = self
+        let image = self
             .device
-            .create_texture_placed(&self.memory, start, desc, name)
+            .create_image_placed(&self.memory, start, desc, name)
             .unwrap();
         self.state.borrow_mut().cursor = end;
-        texture
+        image
     }
 
     pub fn reset(&self) {
@@ -672,7 +672,7 @@ impl<'a> TextureAllocator<'a> {
     }
 }
 
-impl Drop for TextureAllocator<'_> {
+impl Drop for ImageAllocator<'_> {
     fn drop(&mut self) {
         self.device.destroy_memory_block(self.memory);
     }
@@ -680,9 +680,9 @@ impl Drop for TextureAllocator<'_> {
 
 struct GBuffer {
     extent: rhi::Extent2D,
-    albedo: rhi::Texture,
-    normal_roughness: rhi::Texture,
-    depth: rhi::Texture,
+    albedo: rhi::Image,
+    normal_roughness: rhi::Image,
+    depth: rhi::Image,
     albedo_view: rhi::TargetView,
     normal_roughness_view: rhi::TargetView,
     depth_view: rhi::TargetView,
@@ -692,45 +692,45 @@ impl GBuffer {
     pub fn create(
         enc: &rhi::CmdEncoder<'_, rhi::state::Active>,
         extent: rhi::Extent2D,
-        allocator: &TextureAllocator<'_>,
+        allocator: &ImageAllocator<'_>,
         descriptor_heap: &rhi::DescriptorHeap,
     ) -> Self {
-        let albedo_desc = rhi::TextureDesc::new_default_2d(extent.width, extent.height)
+        let albedo_desc = rhi::ImageDescriptor::new_default_2d(extent.width, extent.height)
             .format(rhi::PixelFormat::RGBA8Unorm)
-            .usage(rhi::TextureUsageFlags::COLOR_ATTACHMENT | rhi::TextureUsageFlags::SAMPLED);
-        let normal_roughenss_desc = rhi::TextureDesc::new_default_2d(extent.width, extent.height)
+            .usage(rhi::ImageUsageFlags::COLOR_ATTACHMENT | rhi::ImageUsageFlags::SAMPLED);
+        let normal_roughenss_desc = rhi::ImageDescriptor::new_default_2d(extent.width, extent.height)
             .format(rhi::PixelFormat::RGBA16Float)
-            .usage(rhi::TextureUsageFlags::COLOR_ATTACHMENT | rhi::TextureUsageFlags::SAMPLED);
-        let depth_desc = rhi::TextureDesc::new_default_2d(extent.width, extent.height)
+            .usage(rhi::ImageUsageFlags::COLOR_ATTACHMENT | rhi::ImageUsageFlags::SAMPLED);
+        let depth_desc = rhi::ImageDescriptor::new_default_2d(extent.width, extent.height)
             .format(rhi::PixelFormat::D32Float)
-            .usage(rhi::TextureUsageFlags::DEPTH_STENCIL_ATTACHMENT | rhi::TextureUsageFlags::SAMPLED);
+            .usage(rhi::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | rhi::ImageUsageFlags::SAMPLED);
 
         let albedo = allocator.allocate(&albedo_desc, "albedo");
         let normal_roughness = allocator.allocate(&normal_roughenss_desc, "normal_roughness");
         let depth = allocator.allocate(&depth_desc, "depth");
 
-        enc.unifiy_texture_layout(&albedo, rhi::TextureAspect::Color);
-        enc.unifiy_texture_layout(&normal_roughness, rhi::TextureAspect::Color);
-        enc.unifiy_texture_layout(&depth, rhi::TextureAspect::Depth);
+        enc.unifiy_image_layout(&albedo, rhi::ImageAspect::Color);
+        enc.unifiy_image_layout(&normal_roughness, rhi::ImageAspect::Color);
+        enc.unifiy_image_layout(&depth, rhi::ImageAspect::Depth);
 
-        let albedo_view_desc = rhi::TextureViewDesc::new_default_range(&albedo, rhi::TextureAspect::Color);
-        let normal_roughness_view_desc =
-            rhi::TextureViewDesc::new_default_range(&normal_roughness, rhi::TextureAspect::Color);
-        let depth_view_desc = rhi::TextureViewDesc::new_default_range(&depth, rhi::TextureAspect::Depth);
+        let albedo_descriptor = albedo.whole_range_descriptor(rhi::ImageViewKind::D2, rhi::ImageAspect::Color);
+        let normal_roughness_descriptor =
+            normal_roughness.whole_range_descriptor(rhi::ImageViewKind::D2, rhi::ImageAspect::Color);
+        let depth_decriptor = depth.whole_range_descriptor(rhi::ImageViewKind::D2, rhi::ImageAspect::Depth);
 
         let device = allocator.device;
-        let albedo_view = device.create_target_view(&albedo, &albedo_view_desc);
-        let normal_roughness_view = device.create_target_view(&normal_roughness, &normal_roughness_view_desc);
-        let depth_view = device.create_target_view(&depth, &depth_view_desc);
+        let albedo_view = device.create_target_view(&albedo, &albedo_descriptor);
+        let normal_roughness_view = device.create_target_view(&normal_roughness, &normal_roughness_descriptor);
+        let depth_view = device.create_target_view(&depth, &depth_decriptor);
 
         descriptor_heap
-            .write_texture_descriptor(0, &albedo_view_desc, rhi::TextureDescriptorKind::Sampled)
+            .write_sampled_image(0, &albedo, &albedo_descriptor)
             .unwrap();
         descriptor_heap
-            .write_texture_descriptor(1, &normal_roughness_view_desc, rhi::TextureDescriptorKind::Sampled)
+            .write_sampled_image(1, &normal_roughness, &normal_roughness_descriptor)
             .unwrap();
         descriptor_heap
-            .write_texture_descriptor(2, &depth_view_desc, rhi::TextureDescriptorKind::Sampled)
+            .write_sampled_image(2, &depth, &depth_decriptor)
             .unwrap();
 
         Self {
@@ -748,9 +748,9 @@ impl GBuffer {
         device.destory_target_view(self.albedo_view);
         device.destory_target_view(self.normal_roughness_view);
         device.destory_target_view(self.depth_view);
-        device.destory_texture(self.albedo);
-        device.destory_texture(self.normal_roughness);
-        device.destory_texture(self.depth);
+        device.destory_image(self.albedo);
+        device.destory_image(self.normal_roughness);
+        device.destory_image(self.depth);
     }
 }
 

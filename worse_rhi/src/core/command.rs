@@ -4,7 +4,7 @@ use std::{cell::RefCell, marker::PhantomData, sync::Arc};
 use tracing::debug;
 
 use crate::core::{
-    AccessFlags, DescriptorHeap, DescriptorHeapKind, StageFlags, Texture, TextureAspect,
+    AccessFlags, DescriptorHeap, DescriptorHeapKind, Image, ImageAspect, StageFlags,
     device::DeviceShared,
     pipeline::{DepthStencilState, Pipeline, RenderingDesc, Scissor, Viewport},
     resource::BufferSlice,
@@ -356,10 +356,10 @@ impl CmdEncoder<'_, state::Active> {
         }
     }
 
-    /// Translate texture layout from undefined to general
-    pub fn unifiy_texture_layout(&self, texture: &Texture, aspect: TextureAspect) {
+    /// Translate image layout from undefined to general
+    pub fn unifiy_image_layout(&self, image: &Image, aspect: ImageAspect) {
         let barrier_infos = [vk::ImageMemoryBarrier2::default()
-            .image(texture.handle)
+            .image(image.handle)
             .src_stage_mask(vk::PipelineStageFlags2::NONE)
             .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
             .dst_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
@@ -371,9 +371,9 @@ impl CmdEncoder<'_, state::Active> {
                 vk::ImageSubresourceRange::default()
                     .aspect_mask(aspect.into())
                     .base_mip_level(0)
-                    .level_count(texture.mip_levels)
+                    .level_count(image.mip_levels)
                     .base_array_layer(0)
-                    .layer_count(texture.array_layers),
+                    .layer_count(image.array_layers),
             )];
         let dependency_info = vk::DependencyInfo::default().image_memory_barriers(&barrier_infos);
 
@@ -424,7 +424,7 @@ impl CmdEncoder<'_, state::Active> {
             .reserved_range_size((heap.reserved.end - heap.reserved.start) as vk::DeviceAddress);
 
         match heap.kind {
-            DescriptorHeapKind::Texture => unsafe { extension.cmd_bind_resource_heap(buffer, &bind_info) },
+            DescriptorHeapKind::Image => unsafe { extension.cmd_bind_resource_heap(buffer, &bind_info) },
             DescriptorHeapKind::Sampler => unsafe { extension.cmd_bind_sampler_heap(buffer, &bind_info) },
         }
     }
