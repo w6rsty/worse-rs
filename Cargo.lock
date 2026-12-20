@@ -1002,6 +1002,7 @@ dependencies = [
  "rand",
  "slang-inline",
  "worse_core",
+ "worse_render",
  "worse_rhi",
  "worse_shader_compiler",
 ]
@@ -1023,8 +1024,10 @@ dependencies = [
 name = "worse_render"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "mint",
  "slang-inline",
+ "thiserror",
  "worse_core",
  "worse_rhi",
 ]

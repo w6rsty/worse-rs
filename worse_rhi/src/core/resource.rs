@@ -255,12 +255,14 @@ impl Device {
         let (buffer, memory_requirements) = self.create_buffer_internal(desc, &label);
         let allocation_size = memory_requirements.size;
         let block_label = format!("{}_memory", label.as_ref());
-        let block = self.create_memory_block(
-            domain,
-            allocation_size as usize,
-            memory_requirements.memory_type_bits,
-            &block_label,
-        )?;
+        let block = self
+            .create_memory_block(
+                domain,
+                allocation_size as usize,
+                memory_requirements.memory_type_bits,
+                &block_label,
+            )
+            .inspect_err(|_| unsafe { self.shared.handle.destroy_buffer(buffer, None) })?;
 
         let device = &self.shared;
         unsafe { device.handle.bind_buffer_memory(buffer, block.memory, 0) }.check(device);
@@ -469,6 +471,61 @@ impl Buffer {
     }
 }
 
+/// An image and the memory that must be freed with it. Placed images borrow
+/// their block from the caller.
+pub struct ImageAllocation {
+    pub image: Image,
+    // Present only when this resource owns the entire block.
+    dedicated_memory: Option<vk::DeviceMemory>,
+}
+
+impl ImageAllocation {
+    pub fn new(image: Image, dedicated_block: Option<MemoryBlock>) -> Self {
+        Self {
+            image,
+            dedicated_memory: dedicated_block.map(|block| block.memory),
+        }
+    }
+
+    /// Destroy after all views have been released and GPU access has finished.
+    pub fn destroy(self, device: &Device) {
+        device.destroy_image(self.image);
+        if let Some(dedicated_memory) = self.dedicated_memory {
+            unsafe { device.shared.handle.free_memory(dedicated_memory, None) };
+        }
+    }
+}
+
+/// Destruction data for a buffer. The mapped CPU pointer stays on [`Buffer`]
+/// so the release queue can move this allocation between threads.
+pub struct BufferAllocation {
+    handle: vk::Buffer,
+    // Present only when this resource owns the entire block.
+    dedicated_memory: Option<vk::DeviceMemory>,
+    /// Identifies the original buffer range for allocators that suballocate memory.
+    pub device_address: u64,
+}
+
+impl BufferAllocation {
+    pub fn new(buffer: &Buffer, dedicated_block: Option<MemoryBlock>) -> Self {
+        Self {
+            handle: buffer.handle,
+            dedicated_memory: dedicated_block.map(|block| block.memory),
+            device_address: buffer.device_address,
+        }
+    }
+
+    /// Destroy after all CPU and GPU accesses to the buffer have finished.
+    pub fn destroy(self, device: &Device) {
+        unsafe {
+            device.shared.handle.destroy_buffer(self.handle, None);
+            if let Some(dedicated_memory) = self.dedicated_memory {
+                device.shared.handle.free_memory(dedicated_memory, None);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ImageError {
     #[error("memory block error: {0}")]
@@ -582,6 +639,9 @@ impl Device {
         if desc.flags.contains(ImageCreateFlags::ALIAS | ImageCreateFlags::SPARSE) {
             image_flag |= vk::ImageCreateFlags::SPARSE_ALIASED;
         }
+        if matches!(desc.dimension, ImageDimension::Cube | ImageDimension::CubeArray) {
+            image_flag |= vk::ImageCreateFlags::CUBE_COMPATIBLE;
+        }
 
         vk::ImageCreateInfo::default()
             .image_type(desc.dimension.into())
@@ -639,12 +699,14 @@ impl Device {
     ) -> Result<(Image, MemoryBlock), ImageError> {
         let (image, memory_requirements) = self.create_image_internal(desc, &label);
         let allocation_size = memory_requirements.size;
-        let block = self.create_memory_block(
-            MemoryDomain::DeviceLocal,
-            allocation_size as usize,
-            memory_requirements.memory_type_bits,
-            &label,
-        )?;
+        let block = self
+            .create_memory_block(
+                MemoryDomain::DeviceLocal,
+                allocation_size as usize,
+                memory_requirements.memory_type_bits,
+                &label,
+            )
+            .inspect_err(|_| unsafe { self.shared.handle.destroy_image(image, None) })?;
 
         let device = &self.shared;
         unsafe { device.handle.bind_image_memory(image, block.memory, 0) }.check(device);
@@ -674,21 +736,26 @@ impl Device {
         let (image, memory_requirements) = self.create_image_internal(desc, label);
 
         if memory_requirements.memory_type_bits & (1u32 << block.memory_type_index) == 0 {
+            unsafe { self.shared.handle.destroy_image(image, None) };
             return Err(ImageError::IncapableMemory);
         }
 
         let placed_size = memory_requirements.size as usize;
-        let placed_offset = align_up(offset, memory_requirements.alignment as usize);
-
-        if placed_offset + placed_size > block.size {
+        let alignment = memory_requirements.alignment as usize;
+        // Check and bind the same aligned offset, including any leading padding.
+        let Some(placed_offset) = offset
+            .checked_next_multiple_of(alignment)
+            .filter(|&start| start <= block.size && placed_size <= block.size - start)
+        else {
+            unsafe { self.shared.handle.destroy_image(image, None) };
             return Err(ImageError::PlacementOutOfBound);
-        }
+        };
 
         let device = &self.shared;
         unsafe {
             device
                 .handle
-                .bind_image_memory(image, block.memory, offset as vk::DeviceAddress)
+                .bind_image_memory(image, block.memory, placed_offset as vk::DeviceAddress)
         }
         .check(device);
 
@@ -704,7 +771,7 @@ impl Device {
         })
     }
 
-    pub fn destory_image(&self, image: Image) {
+    pub fn destroy_image(&self, image: Image) {
         unsafe { self.shared.handle.destroy_image(image.handle, None) };
     }
 }
@@ -800,7 +867,7 @@ impl Device {
         }
     }
 
-    pub fn destory_target_view(&self, view: TargetView) {
+    pub fn destroy_target_view(&self, view: TargetView) {
         unsafe { self.shared.handle.destroy_image_view(view.handle, None) };
     }
 }
@@ -862,6 +929,8 @@ pub enum DescriptorHeapError {
     BufferCreationFailed(#[from] BufferError),
     #[error("capacity overflow")]
     CapacityOverflow,
+    #[error("failed to write image descriptor: {0:?}")]
+    ImageWriteFailed(vk::Result),
     #[error("descriptor index out of bound. heap capacity {0}, given {1}")]
     IndexOutOfBound(usize, usize),
 }
@@ -872,18 +941,25 @@ pub enum DescriptorHeapKind {
     Sampler,
 }
 
+/// A fixed number of descriptors in a mapped buffer. All ranges below are
+/// byte offsets from the start of that buffer.
 pub struct DescriptorHeap {
     device: Arc<DeviceShared>,
+    /// Number of usable slots, excluding padding and the driver-reserved range.
     pub capacity: usize,
     pub kind: DescriptorHeapKind,
     pub(crate) buffer: Buffer,
     pub(crate) memory: MemoryBlock,
-    pub(crate) payload: Range<usize>,
-    pub(crate) reserved: Range<usize>,
+    // Slot zero starts here, after any padding needed to align the GPU address.
+    pub(crate) descriptor_range: Range<usize>,
+    // The driver owns these bytes. They are part of the binding but cannot hold views.
+    pub(crate) reserved_range: Range<usize>,
     pub(crate) descriptor_size: usize,
 }
 
 impl Device {
+    /// Allocates a mapped heap with space for `capacity` descriptors and the
+    /// reserved range required by the driver.
     pub fn create_descriptor_heap(
         &self,
         capacity: usize,
@@ -892,58 +968,65 @@ impl Device {
     ) -> Result<DescriptorHeap, DescriptorHeapError> {
         let props = &self.shared.properties.descriptor_heap;
 
-        let (reserved_alignment, heap_alignment, reserved_size, descriptor_size) = match kind {
+        let (reserved_alignment, heap_alignment, reserved_size, descriptor_size, max_heap_size) = match kind {
             DescriptorHeapKind::Image => (
-                props.image_descriptor_alignment,
+                props.image_descriptor_alignment.max(props.buffer_descriptor_alignment),
                 props.resource_heap_alignment,
                 props.min_resource_heap_reserved_range,
                 props.image_descriptor_size,
+                props.max_resource_heap_size,
             ),
             DescriptorHeapKind::Sampler => (
                 props.sampler_descriptor_alignment,
                 props.sampler_heap_alignment,
                 props.min_sampler_heap_reserved_range,
                 props.sampler_descriptor_size,
+                props.max_sampler_heap_size,
             ),
         };
 
-        let descriptors_size = (capacity as u64)
+        let descriptor_bytes = (capacity as u64)
             .checked_mul(descriptor_size)
             .ok_or(DescriptorHeapError::CapacityOverflow)?;
 
-        let reserved_offset = align_up(descriptors_size, reserved_alignment);
-        let payload_size = reserved_offset + reserved_size;
+        let reserved_offset = descriptor_bytes
+            .checked_next_multiple_of(reserved_alignment)
+            .ok_or(DescriptorHeapError::CapacityOverflow)?;
+        let heap_size = reserved_offset
+            .checked_add(reserved_size)
+            .filter(|&size| size <= max_heap_size)
+            .ok_or(DescriptorHeapError::CapacityOverflow)?;
 
         let allocation_alignment = heap_alignment.max(reserved_alignment).max(16);
-        let allocation_padding = allocation_alignment - 1;
-        let allocation_size = payload_size + allocation_padding;
+        let alignment_padding = allocation_alignment - 1;
+        let allocation_size = heap_size
+            .checked_add(alignment_padding)
+            .and_then(|size| usize::try_from(size).ok())
+            .ok_or(DescriptorHeapError::CapacityOverflow)?;
 
-        let back_buffer_label = format!("{}_back_buffer", label.as_ref());
+        let backing_buffer_label = format!("{}_back_buffer", label.as_ref());
         let (buffer, memory) = self.create_buffer_dedicated(
             MemoryDomain::HostVisible,
             BufferDescriptor {
-                size: allocation_size as usize,
+                size: allocation_size,
                 usage: BufferUsageFlags::SHADER_DEVICE_ADDRESS | BufferUsageFlags::DESCRIPTOR_HEAP,
             },
-            &back_buffer_label,
+            &backing_buffer_label,
         )?;
 
-        let payload_base = align_up(buffer.device_address, allocation_alignment);
-        let payload_offset = payload_base - buffer.device_address;
+        let heap_address = align_up(buffer.device_address, allocation_alignment);
+        let heap_offset = heap_address - buffer.device_address;
 
-        //
-        // |<-lead pad->|<------- descriptors ------>|<-gap->|<-- reserved -->|<-tail pad->|
-        // 0            payload_offset                       reserved_start    reserved_end
-        //              (= payload_base)
-        //
-        // payload  = [payload_offset, payload_offset + descriptors_size)
-        // reserved = [payload_offset + reserved_offset, + reserved_size)
-        let payload_start = payload_offset as usize;
-        let payload_end = payload_start + descriptors_size as usize;
-        let reserved_start = (payload_offset + reserved_offset) as usize;
+        // Buffer layout from low to high addresses
+        // | alignment padding | descriptors | gap | driver-reserved bytes | unused tail |
+        //                     ^ heap_offset       ^ reserved_start
+        // The binding starts at heap_offset. Vulkan measures reserved_offset from there.
+        let descriptor_start = heap_offset as usize;
+        let descriptor_end = descriptor_start + descriptor_bytes as usize;
+        let reserved_start = (heap_offset + reserved_offset) as usize;
         let reserved_end = reserved_start + reserved_size as usize;
 
-        debug_assert!(reserved_end <= allocation_size as usize);
+        debug_assert!(reserved_end <= allocation_size);
 
         Ok(DescriptorHeap {
             device: self.shared.clone(),
@@ -951,8 +1034,8 @@ impl Device {
             kind,
             buffer,
             memory,
-            payload: payload_start..payload_end,
-            reserved: reserved_start..reserved_end,
+            descriptor_range: descriptor_start..descriptor_end,
+            reserved_range: reserved_start..reserved_end,
             descriptor_size: descriptor_size as usize,
         })
     }
@@ -963,12 +1046,37 @@ impl Device {
     }
 }
 
+/// Copyable binding for command recording. It carries no mapped pointer and
+/// does not keep the heap alive. Keep the heap until the last GPU use completes.
+#[derive(Clone, Copy)]
+pub struct DescriptorHeapBinding {
+    pub(crate) kind: DescriptorHeapKind,
+    // GPU address of slot zero. The binding excludes the buffer's leading padding.
+    pub(crate) device_address: u64,
+    pub(crate) heap_size: u64,
+    // Byte offset from device_address, relative to the bound range.
+    pub(crate) reserved_offset: u64,
+    pub(crate) reserved_size: u64,
+}
+
+impl From<&DescriptorHeap> for DescriptorHeapBinding {
+    fn from(heap: &DescriptorHeap) -> Self {
+        Self {
+            kind: heap.kind,
+            device_address: heap.buffer.device_address + heap.descriptor_range.start as u64,
+            heap_size: (heap.reserved_range.end - heap.descriptor_range.start) as u64,
+            reserved_offset: (heap.reserved_range.start - heap.descriptor_range.start) as u64,
+            reserved_size: (heap.reserved_range.end - heap.reserved_range.start) as u64,
+        }
+    }
+}
+
 impl DescriptorHeap {
-    fn write_image(
+    fn write_image_descriptor(
         &self,
         index: usize,
         image: &Image,
-        desc: &ImageViewDescriptor,
+        view_desc: &ImageViewDescriptor,
         kind: ImageDescriptorKind,
     ) -> Result<(), DescriptorHeapError> {
         assert_eq!(self.kind, DescriptorHeapKind::Image);
@@ -977,47 +1085,48 @@ impl DescriptorHeap {
         }
 
         let mut view_usage = vk::ImageViewUsageCreateInfo::default().usage(kind.into());
-        let mut view_info = vk::ImageViewCreateInfo::from(desc.clone()).image(image.handle);
+        let mut view_info = vk::ImageViewCreateInfo::from(view_desc.clone()).image(image.handle);
         view_info = view_info.push(&mut view_usage);
-        let descriptor_info = [vk::ImageDescriptorInfoEXT::default()
+        let image_info = [vk::ImageDescriptorInfoEXT::default()
             .view(&view_info)
             .layout(vk::ImageLayout::GENERAL)];
 
-        let mut resourece_descriptor_info = vk::ResourceDescriptorDataEXT::default();
-        resourece_descriptor_info.p_image = descriptor_info.as_ptr();
-        let resources = [vk::ResourceDescriptorInfoEXT::default()
+        let mut resource_data = vk::ResourceDescriptorDataEXT::default();
+        resource_data.p_image = image_info.as_ptr();
+        let resource_descriptors = [vk::ResourceDescriptorInfoEXT::default()
             .ty(kind.into())
-            .data(resourece_descriptor_info)];
+            .data(resource_data)];
 
-        let descriptor_range = unsafe {
-            let offset = self.payload.start as usize + index * self.descriptor_size;
+        // The bounds check above keeps this write inside a single mapped slot.
+        let slot_bytes = unsafe {
+            let offset = self.descriptor_range.start + index * self.descriptor_size;
             let ptr = self.buffer.ptr.unwrap().add(offset).as_ptr();
             core::slice::from_raw_parts_mut(ptr, self.descriptor_size)
         };
-        let descriptors = [vk::HostAddressRangeEXT::default().address(descriptor_range)];
+        let destinations = [vk::HostAddressRangeEXT::default().address(slot_bytes)];
 
         let device = &self.device;
         let extension = &device.extensions.descriptor_heap;
-        unsafe { extension.write_resource_descriptors(&resources, &descriptors) }.check(&self.device);
-        Ok(())
+        unsafe { extension.write_resource_descriptors(&resource_descriptors, &destinations) }
+            .map_err(DescriptorHeapError::ImageWriteFailed)
     }
 
     pub fn write_sampled_image(
         &self,
         index: usize,
         image: &Image,
-        desc: &ImageViewDescriptor,
+        view_desc: &ImageViewDescriptor,
     ) -> Result<(), DescriptorHeapError> {
-        self.write_image(index, image, desc, ImageDescriptorKind::Sampled)
+        self.write_image_descriptor(index, image, view_desc, ImageDescriptorKind::Sampled)
     }
 
     pub fn write_storage_image(
         &self,
         index: usize,
         image: &Image,
-        desc: &ImageViewDescriptor,
+        view_desc: &ImageViewDescriptor,
     ) -> Result<(), DescriptorHeapError> {
-        self.write_image(index, image, desc, ImageDescriptorKind::Storage)
+        self.write_image_descriptor(index, image, view_desc, ImageDescriptorKind::Storage)
     }
 
     pub fn write_sampler(&self, index: usize, desc: &SamplerDescriptor) -> Result<(), DescriptorHeapError> {
@@ -1029,7 +1138,7 @@ impl DescriptorHeap {
         let samplers = [(*desc).into()];
 
         let descriptor_range = unsafe {
-            let offset = self.payload.start as usize + index * self.descriptor_size;
+            let offset = self.descriptor_range.start + index * self.descriptor_size;
             let ptr = self.buffer.ptr.unwrap().add(offset).as_ptr();
             core::slice::from_raw_parts_mut(ptr, self.descriptor_size)
         };

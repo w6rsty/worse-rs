@@ -1,0 +1,13 @@
+[package]
+name = "worse_render"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytemuck = { workspace = true }
+thiserror = { workspace = true }
+mint = { workspace = true }
+slang-inline = { workspace = true }
+
+worse_core = { workspace = true }
+worse_rhi = { workspace = true, features = ["vulkan"] }

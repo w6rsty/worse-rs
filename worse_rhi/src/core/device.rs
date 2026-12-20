@@ -539,6 +539,7 @@ impl DeviceFeatures {
         unified_image_layout_available: bool,
     ) -> vk::PhysicalDeviceFeatures2<'_> {
         let mut features2 = vk::PhysicalDeviceFeatures2::default()
+            .features(self.core)
             .push(&mut self.vulkan11)
             .push(&mut self.vulkan12)
             .push(&mut self.vulkan13)

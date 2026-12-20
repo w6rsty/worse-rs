@@ -7,6 +7,8 @@ struct ShadingRoot {
     float4 ray_vertical;
     float2 depth_linearize;
     float2 gbuffer_pixel_scale;
+    // Heap slots for albedo, normal/roughness and depth. The fourth lane is unused.
+    uint4 gbuffer_image_indices;
 }
 ROOT_ARGUMENT(ShadingRoot, root)
 
@@ -32,16 +34,16 @@ FullScreenVertex vertex_main(uint vertex_index: SV_VertexID) {
 
 [shader("fragment")]
 float4 fragment_main(FullScreenVertex input) {
-    Texture2D<float4> albedo_texture           = get_texture<Texture2D<float4>>(0);
-    Texture2D<float4> normal_roughness_texture = get_texture<Texture2D<float4>>(1);
-    Texture2D<float> depth_texture             = get_texture<Texture2D<float>>(2);
+    Texture2D<float4> albedo_image          = get_image<Texture2D<float4>>(root.gbuffer_image_indices.x);
+    Texture2D<float4> normal_roughness_image = get_image<Texture2D<float4>>(root.gbuffer_image_indices.y);
+    Texture2D<float> depth_image            = get_image<Texture2D<float>>(root.gbuffer_image_indices.z);
 
     int3 location = int3(int2(input.position.xy * root.gbuffer_pixel_scale), 0);
-    float depth   = depth_texture.Load(location);
+    float depth   = depth_image.Load(location);
     if (depth >= 1.0f) return float4(0.008f, 0.012f, 0.025f, 1.0f);
 
-    float3 albedo           = albedo_texture.Load(location).rgb;
-    float4 normal_roughness = normal_roughness_texture.Load(location);
+    float3 albedo           = albedo_image.Load(location).rgb;
+    float4 normal_roughness = normal_roughness_image.Load(location);
     float3 normal           = normalize(normal_roughness.xyz);
     float roughness         = normal_roughness.w;
     float view_depth        = root.depth_linearize.x / (root.depth_linearize.y - depth);

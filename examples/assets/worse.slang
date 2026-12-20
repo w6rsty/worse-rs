@@ -2,7 +2,7 @@
     [[vk::binding(0, 0)]]         \
     ConstantBuffer<type> name;
 
-T get_texture<T : IOpaqueDescriptor>(uint index) {
+T get_image<T : IOpaqueDescriptor>(uint index) {
     return getDescriptorFromHandle(DescriptorHandle<T>(uint2(index, 0)));
 }
 

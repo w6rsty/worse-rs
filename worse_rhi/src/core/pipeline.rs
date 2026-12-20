@@ -326,11 +326,7 @@ impl Device {
             .polygon_mode(desc.rasterizer.polygon_mode.into())
             .cull_mode(desc.rasterizer.cull_mode.into())
             .front_face(desc.rasterizer.front_face.into())
-            .depth_bias_enable(
-                desc.rasterizer.depth_bias_constant != 0.0
-                    || desc.rasterizer.depth_bias_constant != 0.0
-                    || desc.rasterizer.depth_bias_slop != 0.0,
-            )
+            .depth_bias_enable(desc.rasterizer.depth_bias_constant != 0.0 || desc.rasterizer.depth_bias_slop != 0.0)
             .depth_bias_constant_factor(desc.rasterizer.depth_bias_constant)
             .depth_bias_clamp(desc.rasterizer.depth_bias_clamp)
             .depth_bias_slope_factor(desc.rasterizer.depth_bias_slop)

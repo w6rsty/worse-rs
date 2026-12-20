@@ -4,7 +4,7 @@ use std::{cell::RefCell, marker::PhantomData, sync::Arc};
 use tracing::debug;
 
 use crate::core::{
-    AccessFlags, DescriptorHeap, DescriptorHeapKind, Image, ImageAspect, StageFlags,
+    AccessFlags, DescriptorHeapBinding, DescriptorHeapKind, Image, ImageAspect, StageFlags,
     device::DeviceShared,
     pipeline::{DepthStencilState, Pipeline, RenderingDesc, Scissor, Viewport},
     resource::BufferSlice,
@@ -356,8 +356,9 @@ impl CmdEncoder<'_, state::Active> {
         }
     }
 
-    /// Translate image layout from undefined to general
-    pub fn unifiy_image_layout(&self, image: &Image, aspect: ImageAspect) {
+    /// Transitions all mips and layers of this aspect from UNDEFINED to GENERAL.
+    /// Use on first access because the transition discards any previous contents.
+    pub fn initialize_image_layout(&self, image: &Image, aspect: ImageAspect) {
         let barrier_infos = [vk::ImageMemoryBarrier2::default()
             .image(image.handle)
             .src_stage_mask(vk::PipelineStageFlags2::NONE)
@@ -411,19 +412,22 @@ impl CmdEncoder<'_, state::Active> {
         unsafe { device.extensions.descriptor_heap.cmd_push_data(buffer, &root_info) };
     }
 
-    pub fn bind_descriptor_heap(&self, heap: &DescriptorHeap) {
+    /// Binds the heap for subsequent commands. The caller keeps it alive until
+    /// the GPU has finished executing those commands.
+    pub fn bind_descriptor_heap(&self, heap: impl Into<DescriptorHeapBinding>) {
+        let binding = heap.into();
         let buffer = self.inner.buffer;
         let extension = &self.inner.queue.device.extensions.descriptor_heap;
 
         let bind_info = vk::BindHeapInfoEXT::default()
             .heap_range(vk::DeviceAddressRangeKHR {
-                address: heap.buffer.device_address,
-                size: heap.buffer.size as u64,
+                address: binding.device_address,
+                size: binding.heap_size,
             })
-            .reserved_range_offset(heap.reserved.start as vk::DeviceAddress)
-            .reserved_range_size((heap.reserved.end - heap.reserved.start) as vk::DeviceAddress);
+            .reserved_range_offset(binding.reserved_offset)
+            .reserved_range_size(binding.reserved_size);
 
-        match heap.kind {
+        match binding.kind {
             DescriptorHeapKind::Image => unsafe { extension.cmd_bind_resource_heap(buffer, &bind_info) },
             DescriptorHeapKind::Sampler => unsafe { extension.cmd_bind_sampler_heap(buffer, &bind_info) },
         }

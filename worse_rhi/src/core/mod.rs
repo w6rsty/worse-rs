@@ -22,8 +22,9 @@ pub use crate::core::presentation::{
     PresentMode, Swapchain, SwapchainAlphaComposite, SwapchainCreateError, SwapchainCreateOptions, SwapchainFrame,
 };
 pub use crate::core::resource::{
-    Buffer, BufferDescriptor, BufferError, BufferSlice, DescriptorHeap, DescriptorHeapKind, Image, ImageDescriptor,
-    ImageError, ImageViewDescriptor, MemoryBlock, MemoryBlockError, MemoryDomain, TargetView,
+    Buffer, BufferAllocation, BufferDescriptor, BufferError, BufferSlice, DescriptorHeap, DescriptorHeapBinding,
+    DescriptorHeapError, DescriptorHeapKind, Image, ImageAllocation, ImageDescriptor, ImageError, ImageViewDescriptor,
+    MemoryBlock, MemoryBlockError, MemoryDomain, TargetView,
 };
 pub use crate::core::sync::{SyncPoint, Timeline};
 pub use crate::core::types::*;

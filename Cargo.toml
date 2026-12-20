@@ -32,6 +32,7 @@ worse_rhi = { path = "worse_rhi", default-features = false }
 worse_shader_compiler = { path = "worse_shader/compiler" }
 
 [dev-dependencies]
+worse_render = { workspace = true }
 bytemuck = { workspace = true }
 bitflags = { workspace = true }
 glam = { workspace = true }
