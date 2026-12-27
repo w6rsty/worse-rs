@@ -33,3 +33,20 @@ pub use worse_rhi::{
     ImageCreateFlags, ImageView,
     descriptor::{DescriptorHandle, DescriptorIndex},
 };
+
+// use crate::asset::Handle;
+// use slang_inline::{SlangSource, slang_inline};
+// use worse_core::color::Color;
+
+// #[derive(Debug, Clone, Default, PartialEq)]
+// pub enum UvChannel {
+//     #[default]
+//     Uv0,
+//     Uv1,
+// }
+
+// // pub struct StandardMaterial {
+// //     base_color: Color,
+// //     base_color_uv_channel: UvChannel,
+// //     base_color_texture: Option<Handle>,
+// // }

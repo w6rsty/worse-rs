@@ -25,6 +25,8 @@ glam = "0.34.0"
 ash = { git = "https://github.com/ash-rs/ash", rev = "a9a1fb17e98a0cde146caada86200d809306200d" }
 slang-auto = { git = "https://github.com/w6rsty/slang-auto", rev = "fa103f4ab14c94b8a3ca272bd298f7713ac0b044" }
 slang-inline = { git = "https://github.com/w6rsty/slang-inline", rev = "e5b437ca04baeb927a2d1546c33240f8c17ef590", package = "slang-inline" }
+bilge = "0.5.0"
+bitvec = "1.1.1"
 
 worse_render = { path = "worse_render" }
 worse_core = { path = "worse_core" }
