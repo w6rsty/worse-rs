@@ -106,8 +106,10 @@ impl<T: CVarType> CVar<T> {
 
 /// A module-level declaration bound once by [`super::CVarRegistry::register_static`].
 ///
-/// After registration this dereferences to the owner [`CVar`]. Dereferencing
-/// before registration panics. Use [`Self::try_handle`] for optional systems.
+/// After registration the static and [`Self::try_handle`] have the same write
+/// access as [`super::CVarRegistry::find`]. For [`CVarFlags::READ_ONLY`], only
+/// the handle returned by registration and its clones can write.
+/// Dereferencing before registration panics. Use [`Self::try_handle`] for optional systems.
 /// Keep the registry alive to publish writes for the lifetime of the module.
 /// For non-const defaults such as strings, wrap the declaration in a
 /// [`std::sync::LazyLock`].

@@ -159,7 +159,9 @@ impl CVarRegistry {
         self.insert(desc, None)
     }
 
-    /// Bind a static declaration once. A failed registration consumes no slot.
+    /// Bind a static declaration once and return its owner handle. Keep the
+    /// returned handle to update a [`CVarFlags::READ_ONLY`] variable.
+    /// A failed registration consumes no slot.
     pub fn register_static<T: CVarType>(&mut self, var: &'static StaticCVar<T>) -> Result<CVar<T>, CVarError> {
         self.insert(var.descriptor(), Some(var))
     }
@@ -173,13 +175,13 @@ impl CVarRegistry {
             return Err(CVarError::DuplicateName(desc.name));
         }
         let entry = Arc::new(Entry::new(desc, self.entries.len())?);
-        let handle = CVar::new(entry.clone(), &self.shared, true);
+        let owner = CVar::new(entry.clone(), &self.shared, true);
 
         // Hold publication until the static and its slot are both ready.
         let mut state = self.shared.write().unwrap();
         if let Some(var) = var {
             var.handle
-                .set(handle.clone())
+                .set(CVar::new(entry.clone(), &self.shared, false))
                 .map_err(|_| CVarError::AlreadyBound(var.name))?;
         }
         Arc::make_mut(&mut state.values).push(Slot {
@@ -187,7 +189,7 @@ impl CVarRegistry {
             source: CVarSource::Default,
         });
         self.entries.insert(entry.name.clone(), entry);
-        Ok(handle)
+        Ok(owner)
     }
 
     fn entry(&self, name: &str) -> Result<&Arc<Entry>, CVarError> {
@@ -271,7 +273,7 @@ impl CVarRegistry {
             let slots = Arc::make_mut(values);
             for (index, next) in pending.drain() {
                 let previous = mem::replace(&mut slots[index], next);
-                if previous.value != slots[index].value {
+                if slots[index].value.changed_from(&previous.value) {
                     changes.insert(index, previous.value);
                 }
             }

@@ -65,6 +65,13 @@ impl CVarValue {
         }
     }
 
+    pub(super) fn changed_from(&self, previous: &Self) -> bool {
+        match (self, previous) {
+            (Self::F32(new), Self::F32(old)) => new.to_bits() != old.to_bits(),
+            _ => self != previous,
+        }
+    }
+
     pub(super) fn finite(&self) -> bool {
         !matches!(self, Self::F32(v) if !v.is_finite())
     }

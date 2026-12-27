@@ -49,6 +49,7 @@ pub struct CVarChange<T> {
 
 /// Result of [`super::CVarRegistry::begin_frame`]. Only values that actually
 /// changed are reported, even if an override updated their source.
+/// Float changes compare bits so switching between `0.0` and `-0.0` is observable.
 pub struct CVarFrame {
     pub(super) snapshot: CVarSnapshot,
     pub(super) changes: HashMap<usize, CVarValue>,

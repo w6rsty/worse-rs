@@ -182,6 +182,29 @@ fn resets_and_equal_writes_do_not_emit_spurious_changes() -> TestResult {
 }
 
 #[test]
+fn signed_zero_transitions_match_the_published_snapshot() -> TestResult {
+    let mut vars = CVarRegistry::new();
+    let bias = vars.register(CVarDesc::new("bias", 0.0_f32))?;
+    let initial = vars.finish_startup()?;
+
+    vars.set_str("bias", "-0.0")?;
+    let negative = vars.begin_frame();
+    assert!(negative.changed(&bias));
+    let change = negative.change(&bias).unwrap();
+    assert_eq!(change.old.to_bits(), initial.get(&bias).to_bits());
+    assert_eq!(change.new.to_bits(), (-0.0_f32).to_bits());
+    assert_eq!(negative.snapshot().get(&bias).to_bits(), change.new.to_bits());
+
+    bias.set(-0.0)?;
+    assert!(!vars.begin_frame().changed(&bias));
+    bias.reset()?;
+    let reset = vars.begin_frame().change(&bias).unwrap();
+    assert_eq!(reset.old.to_bits(), (-0.0_f32).to_bits());
+    assert_eq!(reset.new.to_bits(), 0.0_f32.to_bits());
+    Ok(())
+}
+
+#[test]
 fn only_the_owner_can_write_a_read_only_variable() -> TestResult {
     let mut vars = CVarRegistry::new();
     let owner = vars.register(CVarDesc::new("stats.fps", 0_u32).flags(CVarFlags::READ_ONLY))?;
@@ -196,6 +219,28 @@ fn only_the_owner_can_write_a_read_only_variable() -> TestResult {
     ));
     assert!(matches!(vars.reset("stats.fps"), Err(CVarError::ReadOnly(_))));
     assert_eq!(vars.begin_frame().snapshot().get(&client), 90);
+    Ok(())
+}
+
+#[test]
+fn read_only_static_keeps_write_access_on_the_registration_handle() -> TestResult {
+    static FPS: StaticCVar<u32> = StaticCVar::new("stats.fps", 0).flags(CVarFlags::READ_ONLY);
+    let mut vars = CVarRegistry::new();
+    let owner = vars.register_static(&FPS)?;
+    let found = vars.find::<u32>("stats.fps")?;
+    vars.finish_startup()?;
+
+    owner.set(60)?;
+    assert!(matches!(FPS.set(99), Err(CVarError::ReadOnly(_))));
+    assert!(matches!(FPS.try_handle()?.reset(), Err(CVarError::ReadOnly(_))));
+    assert!(matches!(found.set(99), Err(CVarError::ReadOnly(_))));
+    assert!(matches!(found.reset(), Err(CVarError::ReadOnly(_))));
+    assert_eq!(FPS.pending(), Some(60));
+    assert_eq!(vars.begin_frame().snapshot().get(&FPS), 60);
+    assert_eq!(found.get(), 60);
+
+    owner.reset()?;
+    assert_eq!(vars.begin_frame().snapshot().get(&found), 0);
     Ok(())
 }
 
