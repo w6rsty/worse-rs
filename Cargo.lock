@@ -1011,6 +1011,7 @@ dependencies = [
 name = "worse_core"
 version = "0.1.0"
 dependencies = [
+ "bitflags 2.13.1",
  "raw-window-handle",
  "thiserror",
  "time",
